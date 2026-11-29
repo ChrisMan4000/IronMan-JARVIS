@@ -6,7 +6,7 @@
 ; Works with Inno Setup 6 (no callbacks used). Colors in the code are BGR: $FFD319 = HUD cyan #19d3ff, $3D9AFF = HUD orange #ff9a3d.
 [Setup]
 AppName=IronMan J.A.R.V.I.S.
-AppVersion=1.1
+AppVersion=1.51
 AppPublisher=ChrisMan4000
 AppPublisherURL=https://github.com/ChrisMan4000/IronMan-JARVIS
 DefaultDirName={localappdata}\IronMan-JARVIS
