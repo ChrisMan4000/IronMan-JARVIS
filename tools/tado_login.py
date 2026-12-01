@@ -7,6 +7,7 @@ The installer runs this too and keeps its output in the install log.
 
 from __future__ import annotations
 
+import os
 import webbrowser
 
 from PyTado.interface.interface import Tado
@@ -24,8 +25,11 @@ def main() -> None:
         url,
         flush=True,
     )
-    # Opens the default browser (Firefox, Edge, Chrome ...).
-    if not webbrowser.open(url):
+    # Opens the default browser (Firefox, Edge, Chrome ...). The installer opens the
+    # link itself and sets JARVIS_TADO_NO_BROWSER=1, so that only ONE tab opens.
+    if os.environ.get("JARVIS_TADO_NO_BROWSER") == "1":
+        print("(Browser not opened here: the setup opens the link.)", flush=True)
+    elif not webbrowser.open(url):
         print("(Could not open a browser by itself: copy the link above.)", flush=True)
     tado.device_activation()
     print("Login OK", flush=True)

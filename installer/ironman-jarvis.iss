@@ -524,17 +524,17 @@ begin
   AddLink(RagPage, Y, 'Big RAG plugin', 'https://lmstudio.ai/mindstudio/big-rag');
   RagCheck := AddCheck(RagPage, Y, 'Set up document search');
   AddText(RagPage, Y, 'If LM Studio asks, click install for Big RAG there; the setup waits up to 2 minutes for it.', COrange, False);
-  AddText(RagPage, Y, 'Folder with your documents (PDF, Word, text):', CText, False);
+  AddText(RagPage, Y, 'Folder with your documents (PDF, Word, text) - type the full path, for example D:\Documents\ORACLE:', CText, False);
   RagDocsEdit := TNewEdit.Create(RagPage);
   RagDocsEdit.Parent := RagPage.Surface;
   RagDocsEdit.Left := 0; RagDocsEdit.Top := Y; RagDocsEdit.Width := RagPage.SurfaceWidth;
-  RagDocsEdit.Text := ExpandConstant('{userdocs}\ORACLE');
+  RagDocsEdit.Text := '';
   Y := Y + ScaleY(30);
-  AddText(RagPage, Y, 'Folder for the search index (created if missing; big and slow to build, keep it outside OneDrive):', CText, False);
+  AddText(RagPage, Y, 'Folder for the search index - type the full path, for example C:\AI\Big-RAG (created if missing; big and slow to build, keep it outside OneDrive):', CText, False);
   RagIndexEdit := TNewEdit.Create(RagPage);
   RagIndexEdit.Parent := RagPage.Surface;
   RagIndexEdit.Left := 0; RagIndexEdit.Top := Y; RagIndexEdit.Width := RagPage.SurfaceWidth;
-  RagIndexEdit.Text := 'C:\AI\Big-RAG';
+  RagIndexEdit.Text := '';
   Y := Y + ScaleY(30);
 
   { web search key }
@@ -802,6 +802,12 @@ begin
     if SonosCheck.Checked and (not ValidIp(Trim(SonosIpEdit.Text))) then
     begin
       MsgBox('Please type the IP address of your Sonos speaker, for example 192.168.1.30 (Sonos app > Settings > System > About My System), or untick Sonos.', mbError, MB_OK);
+      Result := False;
+    end;
+  if CurPageID = RagPage.ID then
+    if RagCheck.Checked and ((Trim(RagDocsEdit.Text) = '') or (Trim(RagIndexEdit.Text) = '')) then
+    begin
+      MsgBox('Please type both folders: the one with your documents and the one for the search index (for example C:\AI\Big-RAG), or untick document search.', mbError, MB_OK);
       Result := False;
     end;
 end;

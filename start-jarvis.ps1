@@ -1,5 +1,5 @@
 # start-jarvis.ps1 - starts everything for Jarvis in order:
-# LM Studio -> model -> Backup Watcher, helper (8765), wake word (8766), server (8000) -> HUD (5173) -> browser.
+# LM Studio -> model -> Backup Watcher, helper (8765), wake word (8766), server (8000) start -> HUD (5173) -> browser -> wait for the server.
 # Every model id is checked with Test-ModelId before it is put into a command line (lms load, jarvis serve).
 # -KeepContext: use an already loaded model as it is, even when its context size differs from the one saved in the HUD.
 param([switch]$KeepContext)
@@ -133,13 +133,9 @@ Stop-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue; S
 Start-Process wt -WindowStyle Minimized -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Services`" --suppressApplicationTitle powershell -NoExit -ExecutionPolicy Bypass -File `"$root\tools\services.ps1`""
 Start-Sleep -Seconds 2
 Start-Process wt -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Server $JarvisServerPort`" --suppressApplicationTitle powershell -NoExit -Command `"uv run --no-sync jarvis serve --engine lmstudio --model '$model' --port $JarvisServerPort --agent orchestrator`""
-# the FIRST start after an install can take many minutes (speech models are downloaded); wait up to 15 minutes and open the HUD even if the server is still busy
-if (-not (Wait-For "http://127.0.0.1:$JarvisServerPort/health" "Jarvis" 900)) {
-  Write-Host "The Jarvis server is still starting (first start can be slow). Opening the HUD anyway; watch the 'Jarvis Server' terminal tab." -ForegroundColor Yellow
-  Write-JarvisLog "server health not answered within 15 minutes, HUD opened anyway"
-}
-
-# --- Step 4: wait for the HUD web server (started by the Services tab), then open the browser
+# --- Step 4: wait for the HUD web server (started by the Services tab) and open the browser RIGHT AWAY.
+# The browser used to come after the server wait, so on a slow first start (speech models are downloaded)
+# it could be 15 minutes late or never show. The HUD's own boot screen waits for the server.
 if (-not (Wait-For "http://localhost:5173/" "Frontend" 300)) { Exit-WithMessage "The HUD web server did not start. Look at %USERPROFILE%\.openjarvis\logs\vite-5173.err.log." }
 # both pages in ONE browser start: two quick "open this address" calls lose the second page while the browser is still starting
 $pages = "http://localhost:5173/", "http://localhost:5173/hud.html"
@@ -150,8 +146,17 @@ try {
   if ($open -match '^"([^"]+\.exe)"' -or $open -match '^(\S+\.exe)') { $browser = $Matches[1] }
 } catch { Write-JarvisLog "default browser not found, the pages are opened one by one: $($_.Exception.Message)" }
 $opened = $false
-if ($browser -and (Test-Path $browser)) { try { Start-Process $browser -ArgumentList $pages; $opened = $true } catch { Write-JarvisLog "browser start failed: $($_.Exception.Message)" } }
-if (-not $opened) { try { Start-Process $pages[0]; Start-Sleep -Seconds 5; Start-Process $pages[1] } catch { Write-JarvisLog "default browser start failed: $($_.Exception.Message)"; Write-Host "Could not open the browser. Open http://localhost:5173/hud.html yourself." -ForegroundColor Yellow } }
+if ($browser -and (Test-Path $browser)) { try { Start-Process $browser -ArgumentList $pages; $opened = $true } catch { Write-JarvisLog "browser start failed ($browser): $($_.Exception.Message)" } }
+if (-not $opened) { try { Start-Process $pages[0]; Start-Sleep -Seconds 5; Start-Process $pages[1]; $opened = $true } catch { Write-JarvisLog "default browser start failed: $($_.Exception.Message)"; Write-Host "Could not open the browser. Open http://localhost:5173/hud.html yourself." -ForegroundColor Yellow } }
+# always noted, so a missing browser can be looked up in logs\scripts.log afterwards
+Write-JarvisLog "browser: path=$(if ($browser) { $browser } else { '(registry gave none)' }) opened=$opened"
+if (-not $opened) { Write-Host "Could not open the browser. Open http://localhost:5173/hud.html yourself." -ForegroundColor Yellow }
+
+# --- Step 4b: the Jarvis server. The HUD is already on screen; the first start after an install can take many minutes.
+if (-not (Wait-For "http://127.0.0.1:$JarvisServerPort/health" "Jarvis" 900)) {
+  Write-Host "The Jarvis server is still starting (first start can be slow). The HUD is already open; watch the 'Jarvis Server' terminal tab." -ForegroundColor Yellow
+  Write-JarvisLog "server health not answered within 15 minutes, HUD was already open"
+}
 
 # --- Step 5: minimise the terminal windows and remember them, so Stop Jarvis can close them even when their title has changed
 Import-JarvisWindowApi
