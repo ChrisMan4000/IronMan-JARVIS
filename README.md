@@ -46,6 +46,16 @@ On top of [OpenJarvis's own features](https://openjarvis.stanford.edu/#features)
 - 🛡️ **Privacy first:** upstream analytics are switched off, all Jarvis ports listen on `127.0.0.1` only.
 - 🖱️ **Two desktop icons:** **Jarvis** starts everything, **Stop Jarvis** shuts it all down.
 
+## 🗺️ How it fits together
+
+<p align="center">
+  <img src="docs/images/architecture.png" alt="Architecture diagram: the HUD talks to the Vite dev server, which proxies to the OpenJarvis server; the server calls LM Studio, the speech stack and your smart-home devices, and reads their state back." width="100%">
+</p>
+
+The HUD is just a page served by Vite; everything it asks for goes through the OpenJarvis server on `127.0.0.1:8000`. That server picks the tools, calls your model in LM Studio, and reads every smart-home change back, so it cannot just claim it worked. The gateway is optional and only there to reach the HUD from your phone.
+
+<sub>Diagram drawn with <a href="https://github.com/cathrynlavery/diagram-design">diagram-design</a> (MIT).</sub>
+
 ## 🧰 What you need
 
 | | |
@@ -92,7 +102,7 @@ Installed with the .exe: remove **IronMan J.A.R.V.I.S.** in Windows Settings > A
 
 ## 📜 License and thanks
 
-Apache License 2.0, same as OpenJarvis (see [LICENSE](LICENSE); changed and added files in [NOTICE](NOTICE)). Forked from OpenJarvis `1a9c8cf`, merged with upstream `427c2dd`. Huge thanks to the [OpenJarvis](https://github.com/open-jarvis/OpenJarvis) team, [LM Studio](https://lmstudio.ai/developers), [Kokoro](https://github.com/hexgrad/kokoro), [Chatterbox](https://github.com/resemble-ai/chatterbox), [Whisper](https://github.com/openai/whisper) (via [faster-whisper](https://github.com/SYSTRAN/faster-whisper)), [openWakeWord](https://github.com/dscripka/openWakeWord), [Open-Meteo](https://open-meteo.com), [NOAA Global Monitoring Laboratory](https://gml.noaa.gov/ccgg/trends/) (CO2 data), [DB-IP](https://db-ip.com) (IP geolocation), [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), [Firecrawl](https://www.firecrawl.dev) and [world-atlas](https://github.com/topojson/world-atlas) (map data from [Natural Earth](https://www.naturalearthdata.com)). Built with a lot of help from [Claude](https://claude.ai). Next version: a useful agents setup.
+Apache License 2.0, same as OpenJarvis (see [LICENSE](LICENSE); changed and added files in [NOTICE](NOTICE)). Forked from OpenJarvis `1a9c8cf`, merged with upstream `427c2dd`. Huge thanks to the [OpenJarvis](https://github.com/open-jarvis/OpenJarvis) team, [LM Studio](https://lmstudio.ai/developers), [Kokoro](https://github.com/hexgrad/kokoro), [Chatterbox](https://github.com/resemble-ai/chatterbox), [Whisper](https://github.com/openai/whisper) (via [faster-whisper](https://github.com/SYSTRAN/faster-whisper)), [openWakeWord](https://github.com/dscripka/openWakeWord), [Open-Meteo](https://open-meteo.com), [NOAA Global Monitoring Laboratory](https://gml.noaa.gov/ccgg/trends/) (CO2 data), [DB-IP](https://db-ip.com) (IP geolocation), [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), [Firecrawl](https://www.firecrawl.dev) and [world-atlas](https://github.com/topojson/world-atlas) (map data from [Natural Earth](https://www.naturalearthdata.com)). The architecture diagram was drawn with [diagram-design](https://github.com/cathrynlavery/diagram-design). Built with a lot of help from [Claude](https://claude.ai). Next version: a useful agents setup.
 
 *Fan project, not affiliated with Marvel, Disney or the OpenJarvis authors. "Iron Man" and "J.A.R.V.I.S." are their owners' trademarks and are used here as a homage.*
 
