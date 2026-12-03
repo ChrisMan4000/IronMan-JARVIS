@@ -6,9 +6,12 @@
 ; Works with Inno Setup 6 (no callbacks used). Colors in the code are BGR: $FFD319 = HUD cyan #19d3ff, $3D9AFF = HUD orange #ff9a3d.
 [Setup]
 AppName=IronMan J.A.R.V.I.S.
-AppVersion=1.51
+AppVersion=1.52
 AppPublisher=ChrisMan4000
 AppPublisherURL=https://github.com/ChrisMan4000/IronMan-JARVIS
+; Windows Settings > Apps searches the plain text of this name. "J.A.R.V.I.S." with dots does NOT
+; match a search for "jarvis", so the entry looked missing (reported 2026-12-03). Keep "Jarvis" in it.
+UninstallDisplayName=IronMan Jarvis (J.A.R.V.I.S.)
 DefaultDirName={localappdata}\IronMan-JARVIS
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
@@ -25,7 +28,7 @@ UninstallDisplayIcon={app}\assets\jarvis.ico
 
 [Messages]
 WelcomeLabel1=IronMan J.A.R.V.I.S.
-WelcomeLabel2=A private AI assistant with a full-screen HUD. The AI runs on your own PC (LM Studio), nothing is sent to a cloud AI.%n%nOn the next pages you choose the optional parts. Each one has a link where you can read more first.%n%nBased on OpenJarvis (https://github.com/open-jarvis/OpenJarvis, Apache-2.0). Vibecoded with the free version of Claude. Not yet tested on a freshly wiped PC.
+WelcomeLabel2=A private AI assistant with a full-screen HUD. By default the AI runs on your own PC (LM Studio) and nothing is sent to a cloud AI; on the first page you can pick an AI provider with your own API key instead.%n%nOn the next pages you choose the optional parts. Each one has a link where you can read more first.%n%nBased on OpenJarvis (https://github.com/open-jarvis/OpenJarvis, Apache-2.0). Vibecoded with Claude. Not yet tested on a freshly wiped PC.
 FinishedHeadingLabel=Setup finished
 
 [Files]
@@ -81,6 +84,15 @@ end;
 
 var
   HuePage, TadoPage, SonosPage, WakePage, ModelPage, VoicePage, TtsPage, RagPage, KeyPage, CityPage: TWizardPage;
+  EnginePage, ApiPage, SmartHomePage, DysonPage, OxxifyPage, OpenPage: TWizardPage;
+  RbEngineLocal, RbEngineApi: TNewRadioButton;
+  RbApiAnthropic, RbApiOpenAI, RbApiGoogle, RbApiOther: TNewRadioButton;
+  ApiKeyEdit, ApiModelEdit, ApiBaseEdit: TNewEdit;
+  SmartHomeCheck, DysonCheck, OxxifyCheck, OpenCheck: TNewCheckBox;
+  DysonEmailEdit, OxxifyIpEdit, OpenNameEdit, OpenAddrEdit, OpenWhatEdit: TNewEdit;
+  RbWsFirecrawl, RbWsTavily, RbWsDuck, RbWsOther, RbWsNone: TNewRadioButton;
+  WsEngineEdit: TNewEdit;
+  ClipBtn, RagDocsBtn, RagIndexBtn: TNewButton;
   HueCheck, TadoCheck, SonosCheck, WakeCheck, RagCheck, VoiceCheck: TNewCheckBox;
   HueIpEdit, SonosIpEdit, KeyEdit, CityEdit, RagDocsEdit, RagIndexEdit: TNewEdit;
   RbExist, RbT1, RbT2, RbT3, RbSkip, VoiceRbKokoro, VoiceRbChatterbox: TNewRadioButton;
@@ -198,6 +210,9 @@ end;
 procedure CheckLabelClick(Sender: TObject); forward;
 procedure RadioLabelClick(Sender: TObject); forward;
 procedure OnlineCheckClick(Sender: TObject); forward;
+procedure ClipBrowseClick(Sender: TObject); forward;
+procedure RagDocsBrowseClick(Sender: TObject); forward;
+procedure RagIndexBrowseClick(Sender: TObject); forward;
 procedure WizardResize(Sender: TObject); forward;
 
 { Windows draws the text of check boxes and radio buttons itself and ignores the color, so the real control has no text
@@ -328,9 +343,43 @@ end;
 
 procedure ModelRadioClick(Sender: TObject);
 begin
+  if ModelCombo = nil then Exit;   { can fire while the pages are still being built }
   ModelCombo.Enabled := RbExist.Checked and RbExist.Enabled;
   ClipEdit.Enabled := VoiceRbChatterbox.Checked and VoiceRbChatterbox.Enabled;
   CbCombo.Enabled := ClipEdit.Enabled;
+  if ClipBtn <> nil then ClipBtn.Enabled := ClipEdit.Enabled;
+  if ApiKeyEdit <> nil then
+  begin
+    ApiKeyEdit.Enabled := RbEngineApi.Checked;
+    ApiModelEdit.Enabled := RbEngineApi.Checked;
+    ApiBaseEdit.Enabled := RbEngineApi.Checked and RbApiOther.Checked;
+  end;
+  if WsEngineEdit <> nil then
+  begin
+    KeyEdit.Enabled := RbWsFirecrawl.Checked or RbWsTavily.Checked or RbWsOther.Checked;
+    WsEngineEdit.Enabled := RbWsOther.Checked;
+  end;
+end;
+
+procedure ClipBrowseClick(Sender: TObject);
+var F: String;
+begin
+  F := Trim(ClipEdit.Text);
+  if GetOpenFileName('Choose a voice clip of 10 to 20 seconds', F, '', 'Sound files|*.wav;*.mp3;*.flac|All files|*.*', '') then ClipEdit.Text := F;
+end;
+
+procedure RagDocsBrowseClick(Sender: TObject);
+var D: String;
+begin
+  D := Trim(RagDocsEdit.Text);
+  if BrowseForFolder('Choose the folder with your documents (PDF, Word, text)', D, False) then RagDocsEdit.Text := D;
+end;
+
+procedure RagIndexBrowseClick(Sender: TObject);
+var D: String;
+begin
+  D := Trim(RagIndexEdit.Text);
+  if BrowseForFolder('Choose the folder for the search index (keep it outside OneDrive)', D, True) then RagIndexEdit.Text := D;
 end;
 
 { Chatterbox model from the combo: chatterbox (= Multilingual V3), chatterbox-v2, chatterbox-turbo }
@@ -343,6 +392,24 @@ begin
   end;
 end;
 
+{ short names passed to install-jarvis.ps1 }
+function ApiProviderName(): String;
+begin
+  if RbApiAnthropic.Checked then Result := 'anthropic'
+  else if RbApiOpenAI.Checked then Result := 'openai'
+  else if RbApiGoogle.Checked then Result := 'google'
+  else Result := 'other';
+end;
+
+function WsEngineName(): String;
+begin
+  if RbWsFirecrawl.Checked then Result := 'firecrawl'
+  else if RbWsTavily.Checked then Result := 'tavily'
+  else if RbWsDuck.Checked then Result := 'duckduckgo'
+  else if RbWsOther.Checked then Result := Lowercase(Trim(WsEngineEdit.Text))
+  else Result := '';
+end;
+
 procedure CheckLabelClick(Sender: TObject);
 var C: TNewCheckBox;
 begin
@@ -350,6 +417,14 @@ begin
   C.Checked := not C.Checked;
   HueClick(nil);
   SonosClick(nil);
+  if DysonCheck <> nil then DysonEmailEdit.Enabled := DysonCheck.Checked;
+  if OxxifyCheck <> nil then OxxifyIpEdit.Enabled := OxxifyCheck.Checked;
+  if OpenCheck <> nil then
+  begin
+    OpenNameEdit.Enabled := OpenCheck.Checked;
+    OpenAddrEdit.Enabled := OpenCheck.Checked;
+    OpenWhatEdit.Enabled := OpenCheck.Checked;
+  end;
 end;
 
 procedure RadioLabelClick(Sender: TObject);
@@ -385,53 +460,50 @@ begin
   ModelsDetected := False;
   SetupCode := 0;
 
-  { Philips Hue }
-  HuePage := NewPage(wpSelectDir, 'Philips Hue Smart Lights (optional)', 'Switch your lights on and off by voice or text.');
+  { ---------- 1. where the AI runs ---------- }
+  EnginePage := NewPage(wpSelectDir, 'Where the AI runs', 'On your own PC, or at an AI provider over the internet.');
   Y := 0;
-  AddText(HuePage, Y, 'Lets Jarvis switch your Philips Hue lights on and off ("turn off the kitchen lights"). Every change is read back from the bridge. Needs a Hue bridge in your home network.', CText, False);
-  AddLink(HuePage, Y, 'Philips Hue Smart Lights', 'https://www.philips-hue.com/en-us/explore-hue');
-  HueCheck := AddCheck(HuePage, Y, 'Use Philips Hue Smart Lights');
-  HueCheck.OnClick := @HueClick;
-  AddText(HuePage, Y, 'IP address of your Hue bridge (Hue app > Settings > Bridge):', CText, False);
-  HueIpEdit := TNewEdit.Create(HuePage);
-  HueIpEdit.Parent := HuePage.Surface;
-  HueIpEdit.Left := 0; HueIpEdit.Top := Y; HueIpEdit.Width := ScaleX(160);
-  HueIpEdit.Enabled := False;
+  AddText(EnginePage, Y, 'Jarvis needs a language model to answer you. Pick one of the two ways. You can change it later in your settings file.', CText, False);
+  RbEngineLocal := AddRadio(EnginePage, Y, 'LM Studio on this PC   (recommended: free, private, nothing leaves your PC)');
+  RbEngineApi := AddRadio(EnginePage, Y, 'An API key from an AI provider   (Claude, ChatGPT, Gemini or another one)');
+  AddText(EnginePage, Y, 'The API key way also works on a weak PC and gives stronger answers, but every question costs money and is sent to that provider. Speech, voice and your own documents stay on this PC either way.', COrange, False);
+  AddLink(EnginePage, Y, 'LM Studio', 'https://lmstudio.ai/');
+  RbEngineLocal.Checked := True;
+
+  { ---------- 2. which provider and the key (skipped when LM Studio was picked) ---------- }
+  ApiPage := NewPage(EnginePage.ID, 'Your AI provider', 'Pick the provider, then paste the key you made there.');
+  Y := 0;
+  AddText(ApiPage, Y, 'Make a key on the provider page (links below), then paste it here. It is stored as a Windows user environment variable on this PC only, never in a file in the project.', CText, False);
+  RbApiAnthropic := AddRadio(ApiPage, Y, 'Anthropic   (Claude)');
+  AddLink(ApiPage, Y, 'Get an Anthropic key', 'https://console.anthropic.com/settings/keys');
+  RbApiOpenAI := AddRadio(ApiPage, Y, 'OpenAI   (ChatGPT)');
+  AddLink(ApiPage, Y, 'Get an OpenAI key', 'https://platform.openai.com/api-keys');
+  RbApiGoogle := AddRadio(ApiPage, Y, 'Google   (Gemini)');
+  AddLink(ApiPage, Y, 'Get a Google key', 'https://aistudio.google.com/apikey');
+  RbApiOther := AddRadio(ApiPage, Y, 'Another provider   (any service that speaks the OpenAI format)');
+  RbApiAnthropic.Checked := True;
+  AddText(ApiPage, Y, 'Model name, for example claude-sonnet-4.5, gpt-5.4-mini or gemini-3-flash:', CText, False);
+  ApiModelEdit := TNewEdit.Create(ApiPage);
+  ApiModelEdit.Parent := ApiPage.Surface;
+  ApiModelEdit.Left := 0; ApiModelEdit.Top := Y; ApiModelEdit.Width := ApiPage.SurfaceWidth;
+  ApiModelEdit.Enabled := False;
   Y := Y + ScaleY(30);
-  AddText(HuePage, Y, 'When the installation starts, a message asks you to press the round button on top of the bridge.', COrange, False);
-
-  { Tado }
-  TadoPage := NewPage(HuePage.ID, 'Tado Smart Heating (optional)', 'Control your Tado radiator valves.');
-  Y := 0;
-  AddText(TadoPage, Y, 'Lets Jarvis set or switch off your Tado heating ("heating off in the living room"). Needs a Tado account. Your browser opens once later: sign in to your Tado account there first (the confirm button does nothing before that), then approve the login within 5 minutes.', CText, False);
-  AddLink(TadoPage, Y, 'Tado Smart Heating', 'https://www.tado.com/en');
-  TadoCheck := AddCheck(TadoPage, Y, 'Use Tado Smart Heating');
-
-  { Sonos }
-  SonosPage := NewPage(TadoPage.ID, 'Sonos speaker or soundbar (optional)', 'Play, pause and change the volume by voice or text.');
-  Y := 0;
-  AddText(SonosPage, Y, 'Lets Jarvis play, pause, skip, mute and set the volume of one Sonos speaker or soundbar ("turn the sound bar down"). It talks to the speaker directly inside your home network: no account, no cloud. Every change is read back, and the volume is capped at 80 percent.', CText, False);
-  AddLink(SonosPage, Y, 'Sonos', 'https://www.sonos.com');
-  SonosCheck := AddCheck(SonosPage, Y, 'Use a Sonos speaker or soundbar');
-  SonosCheck.OnClick := @SonosClick;
-  AddText(SonosPage, Y, 'IP address of the speaker (Sonos app > Settings > System > About My System):', CText, False);
-  SonosIpEdit := TNewEdit.Create(SonosPage);
-  SonosIpEdit.Parent := SonosPage.Surface;
-  SonosIpEdit.Left := 0; SonosIpEdit.Top := Y; SonosIpEdit.Width := ScaleX(160);
-  SonosIpEdit.Enabled := False;
+  AddText(ApiPage, Y, 'Your API key:', CText, False);
+  ApiKeyEdit := TNewEdit.Create(ApiPage);
+  ApiKeyEdit.Parent := ApiPage.Surface;
+  ApiKeyEdit.Left := 0; ApiKeyEdit.Top := Y; ApiKeyEdit.Width := ApiPage.SurfaceWidth;
+  ApiKeyEdit.PasswordChar := '*';
+  ApiKeyEdit.Enabled := False;
   Y := Y + ScaleY(30);
-  AddText(SonosPage, Y, 'Tip: give the speaker a fixed address in your router so it does not change.', CText, False);
-
-  { wake word }
-  WakePage := NewPage(SonosPage.ID, 'Wake word (optional)', 'Say "Hey Jarvis" to start talking.');
-  Y := 0;
-  AddText(WakePage, Y, 'Listens for "Hey Jarvis" with the open-source openWakeWord. It needs its own Python environment and a few hundred MB, a few minutes of setup. Without it you click the ring or press F6.', CText, False);
-  AddLink(WakePage, Y, 'openWakeWord', 'https://github.com/dscripka/openWakeWord');
-  WakeCheck := AddCheck(WakePage, Y, 'Set up the wake word "Hey Jarvis"');
-  WakeCheck.Checked := True;   { on by default }
+  AddText(ApiPage, Y, 'Only for another provider: the web address of its API:', CText, False);
+  ApiBaseEdit := TNewEdit.Create(ApiPage);
+  ApiBaseEdit.Parent := ApiPage.Surface;
+  ApiBaseEdit.Left := 0; ApiBaseEdit.Top := Y; ApiBaseEdit.Width := ApiPage.SurfaceWidth;
+  ApiBaseEdit.Enabled := False;
+  Y := Y + ScaleY(30);
 
   { language model }
-  ModelPage := NewPage(WakePage.ID, 'Language model', 'The AI that answers you. It runs in LM Studio on your PC.');
+  ModelPage := NewPage(ApiPage.ID, 'Language model', 'The AI that answers you. It runs in LM Studio on your PC.');
   Y := 0;
   AddLink(ModelPage, Y, 'LM Studio', 'https://lmstudio.ai/developers');
   ModelInfo := AddText(ModelPage, Y, 'Looking at your PC...' + #13#10 + ' ', COrange, False);
@@ -515,10 +587,27 @@ begin
   ClipEdit.Parent := TtsPage.Surface;
   ClipEdit.Left := ScaleX(22); ClipEdit.Top := Y; ClipEdit.Width := TtsPage.SurfaceWidth - ScaleX(22);
   ClipEdit.Enabled := False;
+  ClipBtn := TNewButton.Create(TtsPage);
+  ClipBtn.Parent := TtsPage.Surface;
+  ClipBtn.Width := ScaleX(90); ClipBtn.Height := ScaleY(23);
+  ClipBtn.Left := TtsPage.SurfaceWidth - ClipBtn.Width;
+  ClipBtn.Top := Y - ScaleY(1);
+  ClipBtn.Caption := 'Choose...';
+  ClipBtn.Enabled := False;
+  ClipBtn.OnClick := @ClipBrowseClick;
+  ClipEdit.Width := ClipBtn.Left - ClipEdit.Left - ScaleX(8);
   Y := Y + ScaleY(30);
 
+  { wake word }
+  WakePage := NewPage(TtsPage.ID, 'Wake word (optional)', 'Say "Hey Jarvis" to start talking.');
+  Y := 0;
+  AddText(WakePage, Y, 'Listens for "Hey Jarvis" with the open-source openWakeWord. It needs its own Python environment and a few hundred MB, a few minutes of setup. Without it you click the ring or press F6.', CText, False);
+  AddLink(WakePage, Y, 'openWakeWord', 'https://github.com/dscripka/openWakeWord');
+  WakeCheck := AddCheck(WakePage, Y, 'Set up the wake word "Hey Jarvis"');
+  WakeCheck.Checked := True;   { on by default }
+
   { document search }
-  RagPage := NewPage(TtsPage.ID, 'Document search (optional)', 'Ask questions about your own PDF, Word and text files.');
+  RagPage := NewPage(WakePage.ID, 'Document search (optional)', 'Ask questions about your own PDF, Word and text files.');
   Y := 0;
   AddText(RagPage, Y, 'Uses the LM Studio plugin Big RAG to index your files. Indexing thousands of files takes hours and the feature is fussy. You finish its setup inside LM Studio afterwards.', CText, False);
   AddLink(RagPage, Y, 'Big RAG plugin', 'https://lmstudio.ai/mindstudio/big-rag');
@@ -529,31 +618,164 @@ begin
   RagDocsEdit.Parent := RagPage.Surface;
   RagDocsEdit.Left := 0; RagDocsEdit.Top := Y; RagDocsEdit.Width := RagPage.SurfaceWidth;
   RagDocsEdit.Text := '';
+  RagDocsBtn := TNewButton.Create(RagPage);
+  RagDocsBtn.Parent := RagPage.Surface;
+  RagDocsBtn.Width := ScaleX(90); RagDocsBtn.Height := ScaleY(23);
+  RagDocsBtn.Left := RagPage.SurfaceWidth - RagDocsBtn.Width;
+  RagDocsBtn.Top := Y - ScaleY(1);
+  RagDocsBtn.Caption := 'Choose...';
+  RagDocsBtn.OnClick := @RagDocsBrowseClick;
+  RagDocsEdit.Width := RagDocsBtn.Left - ScaleX(8);
   Y := Y + ScaleY(30);
   AddText(RagPage, Y, 'Folder for the search index - type the full path, for example C:\AI\Big-RAG (created if missing; big and slow to build, keep it outside OneDrive):', CText, False);
   RagIndexEdit := TNewEdit.Create(RagPage);
   RagIndexEdit.Parent := RagPage.Surface;
   RagIndexEdit.Left := 0; RagIndexEdit.Top := Y; RagIndexEdit.Width := RagPage.SurfaceWidth;
   RagIndexEdit.Text := '';
+  RagIndexBtn := TNewButton.Create(RagPage);
+  RagIndexBtn.Parent := RagPage.Surface;
+  RagIndexBtn.Width := ScaleX(90); RagIndexBtn.Height := ScaleY(23);
+  RagIndexBtn.Left := RagPage.SurfaceWidth - RagIndexBtn.Width;
+  RagIndexBtn.Top := Y - ScaleY(1);
+  RagIndexBtn.Caption := 'Choose...';
+  RagIndexBtn.OnClick := @RagIndexBrowseClick;
+  RagIndexEdit.Width := RagIndexBtn.Left - ScaleX(8);
   Y := Y + ScaleY(30);
 
   { web search key }
   KeyPage := NewPage(RagPage.ID, 'Web search (optional)', 'Lets Jarvis look things up on the internet.');
   Y := 0;
-  AddText(KeyPage, Y, 'Web search uses the Firecrawl Web Data API and needs your own API key (it has a free plan with limited credits). Your search words are sent to Firecrawl. Leave the box empty to skip.', CText, False);
-  AddLink(KeyPage, Y, 'Firecrawl Web Data API', 'https://www.firecrawl.dev/');
-  AddText(KeyPage, Y, 'Your Firecrawl API key:', CText, False);
+  AddText(KeyPage, Y, 'Pick who does the searching. Your search words are sent to that provider. The first three have a free plan; click the link to make a key, then paste it below.', CText, False);
+  RbWsFirecrawl := AddRadio(KeyPage, Y, 'Firecrawl   (free credits; can also read a whole page)');
+  AddLink(KeyPage, Y, 'Get a Firecrawl key', 'https://www.firecrawl.dev/app/api-keys');
+  RbWsTavily := AddRadio(KeyPage, Y, 'Tavily   (free plan, search made for AI)');
+  AddLink(KeyPage, Y, 'Get a Tavily key', 'https://app.tavily.com/home');
+  RbWsDuck := AddRadio(KeyPage, Y, 'DuckDuckGo   (no key needed, free, fewer results)');
+  AddLink(KeyPage, Y, 'DuckDuckGo', 'https://duckduckgo.com');
+  RbWsOther := AddRadio(KeyPage, Y, 'Another provider   (type its name: youcom or serply)');
+  AddLink(KeyPage, Y, 'Get a You.com key', 'https://api.you.com/');
+  AddLink(KeyPage, Y, 'Get a Serply key', 'https://serply.io/');
+  RbWsNone := AddRadio(KeyPage, Y, 'No web search');
+  RbWsNone.Checked := True;
+  AddText(KeyPage, Y, 'Name of the other provider:', CText, False);
+  WsEngineEdit := TNewEdit.Create(KeyPage);
+  WsEngineEdit.Parent := KeyPage.Surface;
+  WsEngineEdit.Left := 0; WsEngineEdit.Top := Y; WsEngineEdit.Width := ScaleX(160);
+  WsEngineEdit.Enabled := False;
+  Y := Y + ScaleY(30);
+  AddText(KeyPage, Y, 'Your API key:', CText, False);
   KeyEdit := TNewEdit.Create(KeyPage);
   KeyEdit.Parent := KeyPage.Surface;
   KeyEdit.Left := 0; KeyEdit.Top := Y; KeyEdit.Width := KeyPage.SurfaceWidth;
   KeyEdit.PasswordChar := '*';
   Y := Y + ScaleY(30);
+  KeyEdit.Enabled := False;
   AddText(KeyPage, Y, 'The key is stored as a Windows user environment variable on this PC only, never in a file in the project.', CText, False);
   if RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'FIRECRAWL_API_KEY', Saved) and (Saved <> '') then
-    AddText(KeyPage, Y, 'A key is already saved on this PC. Leave the box empty to keep it.', COrange, False);
+    AddText(KeyPage, Y, 'A Firecrawl key is already saved on this PC. Pick Firecrawl and leave the box empty to keep it.', COrange, False);
+
+  { ---------- smart home gate: the device pages below are skipped when this is not ticked ---------- }
+  SmartHomePage := NewPage(KeyPage.ID, 'Smart home (optional)', 'Let Jarvis control things in your home.');
+  Y := 0;
+  AddText(SmartHomePage, Y, 'Jarvis can switch your lights, set the heating, play music, run the robot vacuum and the ventilation, and talk to open standard devices. Tick the box to walk through them one page at a time. Leave it empty and all of it is skipped.', CText, False);
+  SmartHomeCheck := AddCheck(SmartHomePage, Y, 'Set up smart home devices');
+  AddText(SmartHomePage, Y, 'Next pages: Philips Hue lights, Tado heating, Sonos speaker, Dyson robot, Oxxify ventilation, any other device.', CText, False);
+
+  { Philips Hue }
+  HuePage := NewPage(SmartHomePage.ID, 'Philips Hue Smart Lights (optional)', 'Switch your lights on and off by voice or text.');
+  Y := 0;
+  AddText(HuePage, Y, 'Lets Jarvis switch your Philips Hue lights on and off ("turn off the kitchen lights"). Every change is read back from the bridge. Needs a Hue bridge in your home network.', CText, False);
+  AddLink(HuePage, Y, 'Philips Hue Smart Lights', 'https://www.philips-hue.com/en-us/explore-hue');
+  HueCheck := AddCheck(HuePage, Y, 'Use Philips Hue Smart Lights');
+  HueCheck.OnClick := @HueClick;
+  AddText(HuePage, Y, 'IP address of your Hue bridge (Hue app > Settings > Bridge):', CText, False);
+  HueIpEdit := TNewEdit.Create(HuePage);
+  HueIpEdit.Parent := HuePage.Surface;
+  HueIpEdit.Left := 0; HueIpEdit.Top := Y; HueIpEdit.Width := ScaleX(160);
+  HueIpEdit.Enabled := False;
+  Y := Y + ScaleY(30);
+  AddText(HuePage, Y, 'When the installation starts, a message asks you to press the round button on top of the bridge.', COrange, False);
+
+  { Tado }
+  TadoPage := NewPage(HuePage.ID, 'Tado Smart Heating (optional)', 'Control your Tado radiator valves.');
+  Y := 0;
+  AddText(TadoPage, Y, 'Lets Jarvis set or switch off your Tado heating ("heating off in the living room"). Needs a Tado account. Your browser opens once later: sign in to your Tado account there first (the confirm button does nothing before that), then approve the login within 5 minutes.', CText, False);
+  AddLink(TadoPage, Y, 'Tado Smart Heating', 'https://www.tado.com/en');
+  TadoCheck := AddCheck(TadoPage, Y, 'Use Tado Smart Heating');
+
+  { Sonos }
+  SonosPage := NewPage(TadoPage.ID, 'Sonos speaker or soundbar (optional)', 'Play, pause and change the volume by voice or text.');
+  Y := 0;
+  AddText(SonosPage, Y, 'Lets Jarvis play, pause, skip, mute and set the volume of one Sonos speaker or soundbar ("turn the sound bar down"). It talks to the speaker directly inside your home network: no account, no cloud. Every change is read back, and the volume is capped at 80 percent.', CText, False);
+  AddLink(SonosPage, Y, 'Sonos', 'https://www.sonos.com');
+  SonosCheck := AddCheck(SonosPage, Y, 'Use a Sonos speaker or soundbar');
+  SonosCheck.OnClick := @SonosClick;
+  AddText(SonosPage, Y, 'IP address of the speaker (Sonos app > Settings > System > About My System):', CText, False);
+  SonosIpEdit := TNewEdit.Create(SonosPage);
+  SonosIpEdit.Parent := SonosPage.Surface;
+  SonosIpEdit.Left := 0; SonosIpEdit.Top := Y; SonosIpEdit.Width := ScaleX(160);
+  SonosIpEdit.Enabled := False;
+  Y := Y + ScaleY(30);
+  AddText(SonosPage, Y, 'Tip: give the speaker a fixed address in your router so it does not change.', CText, False);
+
+  { ---------- Dyson robot vacuum ---------- }
+  DysonPage := NewPage(SonosPage.ID, 'Dyson robot vacuum (optional)', 'Start it, pause it, send it back to the dock.');
+  Y := 0;
+  AddText(DysonPage, Y, 'Lets Jarvis read the battery and state of your Dyson robot and tell it to start, pause or go to the dock. It uses your Dyson account over the internet. Reading the state is tested; start, pause and dock are not confirmed on every model.', CText, False);
+  AddLink(DysonPage, Y, 'Dyson robot vacuums', 'https://www.dyson.com/vacuum-cleaners/robot');
+  DysonCheck := AddCheck(DysonPage, Y, 'Use a Dyson robot vacuum');
+  AddText(DysonPage, Y, 'The e-mail address of your Dyson account:', CText, False);
+  DysonEmailEdit := TNewEdit.Create(DysonPage);
+  DysonEmailEdit.Parent := DysonPage.Surface;
+  DysonEmailEdit.Left := 0; DysonEmailEdit.Top := Y; DysonEmailEdit.Width := ScaleX(260);
+  DysonEmailEdit.Enabled := False;
+  Y := Y + ScaleY(30);
+  AddText(DysonPage, Y, 'Your password is never typed here. The setup opens a login of its own and Dyson e-mails you a code.', COrange, False);
+
+  { ---------- Oxxify ventilation ---------- }
+  OxxifyPage := NewPage(DysonPage.ID, 'Oxxify ventilation (optional)', 'Switch it on and off and set the fan speed.');
+  Y := 0;
+  AddText(OxxifyPage, Y, 'Lets Jarvis switch your Oxxify ventilation unit on and off and set its speed. It talks to the unit directly inside your home network: no account, no cloud.', CText, False);
+  AddLink(OxxifyPage, Y, 'Oxxify', 'https://oxxify.eu/');
+  OxxifyCheck := AddCheck(OxxifyPage, Y, 'Use an Oxxify ventilation unit');
+  AddText(OxxifyPage, Y, 'IP address of the unit (see the device list in your router):', CText, False);
+  OxxifyIpEdit := TNewEdit.Create(OxxifyPage);
+  OxxifyIpEdit.Parent := OxxifyPage.Surface;
+  OxxifyIpEdit.Left := 0; OxxifyIpEdit.Top := Y; OxxifyIpEdit.Width := ScaleX(160);
+  OxxifyIpEdit.Enabled := False;
+  Y := Y + ScaleY(30);
+  AddText(OxxifyPage, Y, 'Tip: give the unit a fixed address in your router so it does not change.', CText, False);
+
+  { ---------- any other device: open standards or a wish ---------- }
+  OpenPage := NewPage(OxxifyPage.ID, 'Any other device (optional)', 'Open standards, or a device Jarvis does not know yet.');
+  Y := 0;
+  AddText(OpenPage, Y, 'Jarvis can also reach devices that follow an open standard: Matter, Home Assistant and MQTT. Type what you have and the setup writes the name and address into your settings, so Jarvis knows it; the pairing itself is done in that app.', CText, False);
+  AddLink(OpenPage, Y, 'Matter', 'https://csa-iot.org/all-solutions/matter/');
+  AddLink(OpenPage, Y, 'Home Assistant', 'https://www.home-assistant.io/');
+  AddLink(OpenPage, Y, 'MQTT', 'https://mqtt.org/');
+  OpenCheck := AddCheck(OpenPage, Y, 'Add another device');
+  AddText(OpenPage, Y, 'The name you want to say to Jarvis (for example: the blinds):', CText, False);
+  OpenNameEdit := TNewEdit.Create(OpenPage);
+  OpenNameEdit.Parent := OpenPage.Surface;
+  OpenNameEdit.Left := 0; OpenNameEdit.Top := Y; OpenNameEdit.Width := ScaleX(260);
+  OpenNameEdit.Enabled := False;
+  Y := Y + ScaleY(30);
+  AddText(OpenPage, Y, 'Its address (IP address, or the web address of Home Assistant or your MQTT broker):', CText, False);
+  OpenAddrEdit := TNewEdit.Create(OpenPage);
+  OpenAddrEdit.Parent := OpenPage.Surface;
+  OpenAddrEdit.Left := 0; OpenAddrEdit.Top := Y; OpenAddrEdit.Width := OpenPage.SurfaceWidth;
+  OpenAddrEdit.Enabled := False;
+  Y := Y + ScaleY(30);
+  AddText(OpenPage, Y, 'What should it do (for example: open and close the blinds):', CText, False);
+  OpenWhatEdit := TNewEdit.Create(OpenPage);
+  OpenWhatEdit.Parent := OpenPage.Surface;
+  OpenWhatEdit.Left := 0; OpenWhatEdit.Top := Y; OpenWhatEdit.Width := OpenPage.SurfaceWidth;
+  OpenWhatEdit.Enabled := False;
+  Y := Y + ScaleY(30);
+  AddLink(OpenPage, Y, 'Device missing? Ask for it on GitHub', 'https://github.com/ChrisMan4000/IronMan-JARVIS/issues/new');
 
   { home city: ATMOSPHERICS weather and the world-map home point (tools\set-home-city.ps1 writes frontend\public\hud-home.js) }
-  CityPage := NewPage(KeyPage.ID, 'Your city', 'For the weather and the home point on the world map in the HUD.');
+  CityPage := NewPage(OpenPage.ID, 'Your city', 'For the weather and the home point on the world map in the HUD.');
   Y := 0;
   AddText(CityPage, Y, 'The box is filled in with Berlin: type your own city instead (or leave Berlin). The setup looks it up with the free Open-Meteo service (only the city name is sent). Leave the box empty to skip: the HUD then shows London, or keeps the city of an earlier install.', CText, False);
   AddLink(CityPage, Y, 'Open-Meteo geocoding', 'https://open-meteo.com/en/docs/geocoding-api');
@@ -582,6 +804,16 @@ begin
       SonosIpEdit.Text := Saved;
       SonosIpEdit.Enabled := True;
     end;
+  if HueCheck.Checked or TadoCheck.Checked or SonosCheck.Checked then SmartHomeCheck.Checked := True;
+
+  { all controls exist now: only here are the click handlers attached, so none of them can fire too early }
+  RbEngineLocal.OnClick := @ModelRadioClick; RbEngineApi.OnClick := @ModelRadioClick;
+  RbApiAnthropic.OnClick := @ModelRadioClick; RbApiOpenAI.OnClick := @ModelRadioClick;
+  RbApiGoogle.OnClick := @ModelRadioClick; RbApiOther.OnClick := @ModelRadioClick;
+  RbWsFirecrawl.OnClick := @ModelRadioClick; RbWsTavily.OnClick := @ModelRadioClick;
+  RbWsDuck.OnClick := @ModelRadioClick; RbWsOther.OnClick := @ModelRadioClick;
+  RbWsNone.OnClick := @ModelRadioClick;
+  ModelRadioClick(nil);
 end;
 
 procedure DetectModels;
@@ -783,9 +1015,71 @@ begin
   ModelRadioClick(nil);
 end;
 
+{ the provider page is skipped when LM Studio was picked, the two LM Studio model pages are skipped
+  when a provider key was picked, and every device page is skipped when smart home was not ticked }
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if PageID = ApiPage.ID then Result := RbEngineLocal.Checked;
+  if (PageID = ModelPage.ID) or (PageID = OnlinePage.ID) then Result := RbEngineApi.Checked;
+  if (PageID = HuePage.ID) or (PageID = TadoPage.ID) or (PageID = SonosPage.ID)
+     or (PageID = DysonPage.ID) or (PageID = OxxifyPage.ID) or (PageID = OpenPage.ID) then
+    Result := not SmartHomeCheck.Checked;
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
+  if CurPageID = ApiPage.ID then
+  begin
+    if Trim(ApiKeyEdit.Text) = '' then
+    begin
+      MsgBox('Please paste your API key, or go back one page and pick LM Studio on this PC.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+    if Trim(ApiModelEdit.Text) = '' then
+    begin
+      MsgBox('Please type the model name of your provider, for example claude-sonnet-4.5.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+    if RbApiOther.Checked and (Trim(ApiBaseEdit.Text) = '') then
+    begin
+      MsgBox('For another provider, please type the web address of its API.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+  end;
+  if CurPageID = KeyPage.ID then
+  begin
+    if RbWsOther.Checked and (Trim(WsEngineEdit.Text) = '') then
+    begin
+      MsgBox('Please type the name of the other provider: youcom or serply.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+    if (RbWsTavily.Checked or RbWsOther.Checked) and (Trim(KeyEdit.Text) = '') then
+    begin
+      MsgBox('Please paste the API key for that provider, or pick DuckDuckGo (no key needed) or No web search.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+  end;
+  if CurPageID = OxxifyPage.ID then
+    if OxxifyCheck.Checked and (not ValidIp(Trim(OxxifyIpEdit.Text))) then
+    begin
+      MsgBox('Please type the IP address of your Oxxify unit, for example 192.168.1.40, or untick Oxxify.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+  if CurPageID = OpenPage.ID then
+    if OpenCheck.Checked and (Trim(OpenNameEdit.Text) = '') then
+    begin
+      MsgBox('Please type the name you want to say to Jarvis for that device, or untick the box.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
   if CurPageID = TtsPage.ID then
     if VoiceRbChatterbox.Checked and (Trim(ClipEdit.Text) <> '') and (not FileExists(Trim(ClipEdit.Text))) then
     begin
@@ -819,8 +1113,12 @@ begin
   if HueCheck.Checked then S := S + Space + 'Philips Hue Smart Lights (bridge ' + Trim(HueIpEdit.Text) + ')' + NewLine;
   if TadoCheck.Checked then S := S + Space + 'Tado Smart Heating' + NewLine;
   if SonosCheck.Checked then S := S + Space + 'Sonos speaker (' + Trim(SonosIpEdit.Text) + ')' + NewLine;
+  if DysonCheck.Checked then S := S + Space + 'Dyson robot vacuum' + NewLine;
+  if OxxifyCheck.Checked then S := S + Space + 'Oxxify ventilation (' + Trim(OxxifyIpEdit.Text) + ')' + NewLine;
+  if OpenCheck.Checked then S := S + Space + 'Other device: ' + Trim(OpenNameEdit.Text) + NewLine;
   if WakeCheck.Checked then S := S + Space + 'Wake word "Hey Jarvis"' + NewLine;
-  if RbOnYes.Checked and (OnlineRepo <> '') then M := 'newest found online' + NewLine + Space + Space + OnlineRepo + ' (about ' + OnlineGB + ' GB)' + NewLine + Space + Space + '(tested after the download)'
+  if RbEngineApi.Checked then M := 'API key, provider ' + ApiProviderName() + ', model ' + Trim(ApiModelEdit.Text)
+  else if RbOnYes.Checked and (OnlineRepo <> '') then M := 'newest found online' + NewLine + Space + Space + OnlineRepo + ' (about ' + OnlineGB + ' GB)' + NewLine + Space + Space + '(tested after the download)'
   else if RbExist.Checked and (ModelCombo.ItemIndex >= 0) then M := 'existing model ' + ModelKeys[ModelCombo.ItemIndex]
   else if RbT1.Checked then M := 'download about ' + TierGbs[1] + ' GB (' + TierIds[1] + ')'
   else if RbT2.Checked then M := 'download about ' + TierGbs[2] + ' GB (' + TierIds[2] + ')'
@@ -836,14 +1134,16 @@ begin
   end
   else S := S + Space + 'Voice: Kokoro' + NewLine;
   if RagCheck.Checked then S := S + Space + 'Document search (Big RAG)' + NewLine + Space + Space + 'documents: ' + Trim(RagDocsEdit.Text) + NewLine + Space + Space + 'index: ' + Trim(RagIndexEdit.Text) + NewLine;
-  if Trim(KeyEdit.Text) <> '' then S := S + Space + 'Web search key (Firecrawl): entered' + NewLine;
+  if WsEngineName() <> '' then S := S + Space + 'Web search: ' + WsEngineName() + NewLine;
   if Trim(CityEdit.Text) <> '' then S := S + Space + 'City (weather): ' + Trim(CityEdit.Text) + NewLine;
-  if LmStudioInstalled then
+  if RbEngineApi.Checked then
+    S := S + Space + 'LM Studio: not needed (the AI runs at your provider)' + NewLine
+  else if LmStudioInstalled then
     S := S + Space + 'LM Studio: already installed' + NewLine
   else
     S := S + Space + 'LM Studio: will be installed' + NewLine;
   S := S + Space + 'Fan monitor (LibreHardwareMonitor) for the HUD fan panel' + NewLine + Space + Space + '(Windows asks for administrator permission once)' + NewLine;
-  if (not RbSkip.Checked) and (not RbExist.Checked) then S := S + Space + '(a model download of several GB can take a long time:' + NewLine + Space + 'it runs in the background, you can start Jarvis meanwhile)' + NewLine;
+  if RbEngineLocal.Checked and (not RbSkip.Checked) and (not RbExist.Checked) then S := S + Space + '(a model download of several GB can take a long time:' + NewLine + Space + 'it runs in the background, you can start Jarvis meanwhile)' + NewLine;
   S := S + NewLine + 'Other missing programs (Git, uv, Node.js, Rust,' + NewLine + 'Windows Terminal) are installed with winget;' + NewLine + 'Windows may ask for permission.';
   Result := S;
 end;
@@ -893,11 +1193,20 @@ begin
   if SonosCheck.Checked then Opts := Opts + ' -WantSonos -SonosIp ''' + Trim(SonosIpEdit.Text) + '''';
   if WakeCheck.Checked then Opts := Opts + ' -WantWake';
   if RagCheck.Checked then Opts := Opts + ' -WantRag -RagDocsDir ''' + PsQuote(Trim(RagDocsEdit.Text)) + ''' -RagIndexDir ''' + PsQuote(Trim(RagIndexEdit.Text)) + '''';
-  if RbOnYes.Checked and (OnlineRepo <> '') then Opts := Opts + ' -OnlineModel ''' + OnlineRepo + '''';
-  if RbExist.Checked and (ModelCombo.ItemIndex >= 0) then Opts := Opts + ' -ModelId ''' + ModelKeys[ModelCombo.ItemIndex] + ''''
-  else if RbT1.Checked then Opts := Opts + ' -ModelTier 1'
-  else if RbT2.Checked then Opts := Opts + ' -ModelTier 2'
-  else if RbT3.Checked then Opts := Opts + ' -ModelTier 3';
+  if DysonCheck.Checked then Opts := Opts + ' -WantDyson -DysonEmail ''' + PsQuote(Trim(DysonEmailEdit.Text)) + '''';
+  if OxxifyCheck.Checked then Opts := Opts + ' -WantOxxify -OxxifyIp ''' + Trim(OxxifyIpEdit.Text) + '''';
+  if OpenCheck.Checked then Opts := Opts + ' -WantOpenDevice -OpenName ''' + PsQuote(Trim(OpenNameEdit.Text)) + ''' -OpenAddr ''' + PsQuote(Trim(OpenAddrEdit.Text)) + ''' -OpenWhat ''' + PsQuote(Trim(OpenWhatEdit.Text)) + '''';
+  if WsEngineName() <> '' then Opts := Opts + ' -WebSearchEngine ''' + PsQuote(WsEngineName()) + '''';
+  if RbEngineLocal.Checked then
+  begin
+    if RbOnYes.Checked and (OnlineRepo <> '') then Opts := Opts + ' -OnlineModel ''' + OnlineRepo + '''';
+    if RbExist.Checked and (ModelCombo.ItemIndex >= 0) then Opts := Opts + ' -ModelId ''' + ModelKeys[ModelCombo.ItemIndex] + ''''
+    else if RbT1.Checked then Opts := Opts + ' -ModelTier 1'
+    else if RbT2.Checked then Opts := Opts + ' -ModelTier 2'
+    else if RbT3.Checked then Opts := Opts + ' -ModelTier 3';
+  end
+  else
+    Opts := Opts + ' -ApiProvider ''' + ApiProviderName() + ''' -ApiModel ''' + PsQuote(Trim(ApiModelEdit.Text)) + ''' -ApiBaseUrl ''' + PsQuote(Trim(ApiBaseEdit.Text)) + '''';
   Opts := Opts + ' -WhisperModel ''' + WhisperId(WhisperCombo.ItemIndex) + '''';
   if VoiceRbChatterbox.Checked then
   begin
@@ -918,7 +1227,8 @@ begin
     Opts := Opts + ' -City ''' + CityArg + '''';
   end;
   { the key goes through this process's environment, never through a command line }
-  if Trim(KeyEdit.Text) <> '' then SetEnvironmentVariableW('JARVIS_FIRECRAWL_KEY', Trim(KeyEdit.Text));
+  if Trim(KeyEdit.Text) <> '' then SetEnvironmentVariableW('JARVIS_WEBSEARCH_KEY', Trim(KeyEdit.Text));
+  if RbEngineApi.Checked and (Trim(ApiKeyEdit.Text) <> '') then SetEnvironmentVariableW('JARVIS_AI_API_KEY', Trim(ApiKeyEdit.Text));
   if HueCheck.Checked then
     MsgBox('Press the round button on top of your Hue bridge, then click OK. The setup pairs with the bridge right away (the button is only valid for about 30 seconds).', mbInformation, MB_OK);
 
@@ -1051,10 +1361,12 @@ begin
         DelTree(ExpandConstant('{%USERPROFILE}\.openjarvis'), True, True, True);
         { the user settings made by the setup script (Hue address, web search key) go together with the settings folder; kept otherwise, so a reinstall finds them.
           Same names as $JarvisUserEnvVars in tools\jarvis-common.ps1 (tests\powershell\wizard-contract.Tests.ps1 checks that they match) }
-        SetArrayLength(Names, 6);
+        SetArrayLength(Names, 12);
         Names[0] := 'HUE_BRIDGE_IP'; Names[1] := 'FIRECRAWL_API_KEY'; Names[2] := 'OPENJARVIS_WEB_SEARCH_ENGINE';
         Names[3] := 'JARVIS_DOC_ROOT'; Names[4] := 'SERPLY_API_KEY'; Names[5] := 'SONOS_IP';
-        for I := 0 to 5 do RegDeleteValue(HKEY_CURRENT_USER, 'Environment', Names[I]);
+        Names[6] := 'TAVILY_API_KEY'; Names[7] := 'YOUDOTCOM_API_KEY'; Names[8] := 'ANTHROPIC_API_KEY';
+        Names[9] := 'OPENAI_API_KEY'; Names[10] := 'GEMINI_API_KEY'; Names[11] := 'OPENAI_BASE_URL';
+        for I := 0 to 11 do RegDeleteValue(HKEY_CURRENT_USER, 'Environment', Names[I]);
       end;
   end;
 end;

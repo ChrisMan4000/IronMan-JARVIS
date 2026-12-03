@@ -19,7 +19,14 @@ param(
   [string]$TtsChoice = '',      # voice: kokoro|chatterbox (= Multilingual V3)|chatterbox-v2|chatterbox-turbo (English only) (empty = kokoro; plain PowerShell use asks)
   [string]$VoiceClip = '',      # optional clip of your OWN voice for Chatterbox
   [string]$City = '',           # home city for the HUD weather (tools\set-home-city.ps1); empty = keep / ask in plain PowerShell
-  [string]$StatusFile = ''      # the wizard reads progress lines from this file
+  [string]$ApiProvider = '',    # anthropic|openai|google|other = the AI runs at that provider instead of LM Studio
+[string]$ApiModel = '',       # the model name at that provider, for example claude-sonnet-4.5
+[string]$ApiBaseUrl = '',     # only for ApiProvider 'other': the web address of its OpenAI-compatible API
+[string]$WebSearchEngine = '',# firecrawl|tavily|duckduckgo|youcom|serply (empty = no web search)
+[switch]$WantDyson, [string]$DysonEmail = '',
+[switch]$WantOxxify, [string]$OxxifyIp = '',
+[switch]$WantOpenDevice, [string]$OpenName = '', [string]$OpenAddr = '', [string]$OpenWhat = '',
+[string]$StatusFile = ''      # the wizard reads progress lines from this file
 )
 $ErrorActionPreference = 'Continue'
 $Repo = $PSScriptRoot
@@ -30,6 +37,7 @@ if (-not (Test-Path "$Repo\start-jarvis.ps1")) { Write-Host "Run this script fro
 $Cfg  = $JarvisConfigDir
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $StepCount = 10   # the wizard's progress bar has 10 steps; the console shows the same numbers
+$UseCloud = ($ApiProvider -ne '')   # wizard page "Where the AI runs": the AI answers at an AI provider over the internet
 
 # ---------- helpers ----------
 function Get-Consent([string]$Question) { if ($FromWizard) { return $true }; return (Read-YesNo $Question) }
@@ -214,7 +222,7 @@ function Get-MissingPrograms {
   if (-not (Test-Command node))   { $m += 'OpenJS.NodeJS' }
   if (-not (Test-Command rustup)) { $m += 'Rustlang.Rustup' }
   if (-not (Test-Command wt))     { $m += 'Microsoft.WindowsTerminal' }
-  if (-not (Get-LmStudioApp))     { $m += 'ElementLabs.LMStudio' }   # the APP must exist: a leftover ~\.lmstudio folder does not count
+  if ((-not $UseCloud) -and (-not (Get-LmStudioApp))) { $m += 'ElementLabs.LMStudio' }   # the APP must exist: a leftover ~\.lmstudio folder does not count. Not installed when the AI runs at a provider.
   return $m
 }
 $need = @(Get-MissingPrograms)
@@ -254,16 +262,123 @@ $unused = @()
 if (-not $useHue)  { $unused += 'hue_lights', 'hue_set', 'hue_light_list', 'hue_all_set' }
 if (-not $useTado) { $unused += 'tado_heating' }
 if (-not $useSonos) { $unused += 'sonos_control' }
+if (-not $WantOxxify) { $unused += 'oxxify_vent' }
 [System.IO.File]::WriteAllText($cfgFile, (Get-TomlWithoutListItem $c $unused), $Utf8)
 Write-Host "Settings file: $cfgFile (analytics are OFF in it)" -ForegroundColor Green
+# Where the AI runs. "cloud" is the engine in src\openjarvis\engine\cloud.py (OpenAI, Anthropic, Google and more);
+# the model name and the engine are also written as plain files, because start-jarvis.ps1 reads them.
+$engineName = 'lmstudio'
+if ($UseCloud) { $engineName = 'cloud' }
+[System.IO.File]::WriteAllText("$Cfg\jarvis-engine.txt", ($engineName + [Environment]::NewLine), $Utf8)
+if ($UseCloud) {
+  $cEng = [System.IO.File]::ReadAllText($cfgFile, [System.Text.Encoding]::UTF8)
+  $cEng = $cEng -replace '(?m)^(\s*default\s*=\s*)"lmstudio"', '$1"cloud"'
+  [System.IO.File]::WriteAllText($cfgFile, $cEng, $Utf8)
+  if ($ApiModel) { [System.IO.File]::WriteAllText("$Cfg\jarvis-model.txt", ($ApiModel + [Environment]::NewLine), $Utf8) }
+  $apiKey = $null
+  if ($FromWizard) { $apiKey = $env:JARVIS_AI_API_KEY; $env:JARVIS_AI_API_KEY = $null }   # the wizard passes the key through its own process environment, never on a command line
+  else {
+    $sec = Read-Host "Paste the API key of your AI provider (typed hidden)" -AsSecureString
+    $apiKey = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+  }
+  $keyVar = switch ($ApiProvider) {
+    'anthropic' { 'ANTHROPIC_API_KEY' }
+    'openai'    { 'OPENAI_API_KEY' }
+    'google'    { 'GEMINI_API_KEY' }
+    default     { 'OPENAI_API_KEY' }
+  }
+  if ($apiKey) {
+    [Environment]::SetEnvironmentVariable($keyVar, $apiKey, 'User')
+    Set-Item -Path "Env:$keyVar" -Value $apiKey
+    Write-Host "  The AI runs at $ApiProvider, model $ApiModel. Key saved as the user environment variable $keyVar (never in a file)." -ForegroundColor Green
+  } else {
+    Write-Host "  No API key was given: Jarvis cannot answer until you set $keyVar yourself." -ForegroundColor Yellow
+    Write-JarvisLog 'provider engine chosen but no API key arrived'
+  }
+  if (($ApiProvider -eq 'other') -and $ApiBaseUrl) {
+    [Environment]::SetEnvironmentVariable('OPENAI_BASE_URL', $ApiBaseUrl, 'User')
+    $env:OPENAI_BASE_URL = $ApiBaseUrl
+    Write-Host "  API address: $ApiBaseUrl" -ForegroundColor Green
+  }
+}
 & (Join-Path $Repo 'tools\set-home-city.ps1') -City $City -NoAsk:$FromWizard   # ATMOSPHERICS weather; a city that is not found never stops the install
 
 # ---------- 3. Python and web packages ----------
 Write-InstallStep 3 "Installing Python and web packages (a few minutes)"
 # a release tag like v1.0-installer breaks the version lookup (hatch-vcs); a fixed build version avoids that for every clone
 $env:SETUPTOOLS_SCM_PRETEND_VERSION = "1.0.0"
-uv sync --extra server --extra speech --extra scheduler --extra gpu-metrics --extra voice
-if ($LASTEXITCODE -ne 0) { Exit-Install 'uv sync failed: the Python packages could not be installed. See the red text above. Nothing else was set up.' }
+# uv keeps its own Python copies in %APPDATA%\uv\python and makes SHORT ALIAS FOLDERS
+# (cpython-3.13-windows-x86_64-none) that are directory links to the real versioned folder.
+# On some Windows 11 PCs those links cannot be walked and EVERY uv command dies with
+# "The path cannot be traversed because it contains an untrusted mount point. (os error 448)"
+# (seen on Phantom, 2026-12-02: the whole install stopped at this step).
+# Deleting an alias link removes only the link, never the real Python folder; uv makes it again.
+function Invoke-Uv([string[]]$UvArgs) {
+  $log = Join-Path $env:TEMP 'jarvis-uv-step3.log'
+  & uv @UvArgs 2>&1 | Tee-Object -FilePath $log
+  $code = $LASTEXITCODE
+  $text = ''
+  if (Test-Path $log) { $text = [System.IO.File]::ReadAllText($log) }
+  return @{ Code = $code; Text = $text }
+}
+function Remove-BrokenUvPythonLinks {
+  $root = Join-Path $env:APPDATA 'uv\python'
+  if (-not (Test-Path $root)) { return }
+  foreach ($d in @(Get-ChildItem $root -Directory -Force -ErrorAction SilentlyContinue)) {
+    if (-not ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    $walks = $false
+    try { $walks = Test-Path (Join-Path $d.FullName 'python.exe') } catch { $walks = $false }
+    if ($walks) { continue }
+    try {
+      cmd /c rmdir "$($d.FullName)" 2>&1 | Out-Null
+      Write-Host "  removed unreadable Python link: $($d.Name)" -ForegroundColor Yellow
+      Write-JarvisLog "removed unreadable uv python link $($d.FullName)"
+    } catch { Write-JarvisLog "could not remove uv python link $($d.FullName): $($_.Exception.Message)" }
+  }
+}
+function Get-WorkingUvPython {
+  # newest REAL (not a link) uv Python folder whose python.exe answers --version
+  $root = Join-Path $env:APPDATA 'uv\python'
+  if (-not (Test-Path $root)) { return '' }
+  $cands = @(Get-ChildItem $root -Directory -Force -ErrorAction SilentlyContinue |
+    Where-Object { (-not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)) -and ($_.Name -match '^cpython-3\.\d+\.\d+-') } |
+    Sort-Object Name -Descending)
+  foreach ($c in $cands) {
+    $exe = Join-Path $c.FullName 'python.exe'
+    if (-not (Test-Path $exe)) { continue }
+    & $exe --version 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) { return $exe }
+  }
+  return ''
+}
+$SyncArgs = @('sync', '--extra', 'server', '--extra', 'speech', '--extra', 'scheduler', '--extra', 'gpu-metrics', '--extra', 'voice')
+$r = Invoke-Uv $SyncArgs
+if ($r.Code -ne 0 -and $r.Text -match 'untrusted mount point|os error 448') {
+  Write-Host "uv cannot read its own Python copy (Windows error 448). Repairing, then trying again..." -ForegroundColor Yellow
+  Write-JarvisLog 'uv sync hit os error 448 (untrusted mount point): repairing uv python links'
+  Remove-BrokenUvPythonLinks
+  $r = Invoke-Uv $SyncArgs
+  if ($r.Code -ne 0) {
+    $py = Get-WorkingUvPython
+    if ($py -ne '') {
+      Write-Host "Trying again with the Python copy that works: $py" -ForegroundColor Yellow
+      $r = Invoke-Uv ($SyncArgs + @('--python', $py))
+    }
+  }
+  if ($r.Code -ne 0) {
+    Write-Host "Last try: letting uv download a fresh Python copy..." -ForegroundColor Yellow
+    & uv python install 3.12 2>&1 | Out-Host
+    $r = Invoke-Uv ($SyncArgs + @('--python', '3.12'))
+  }
+  if ($r.Code -eq 0) { Write-Host "Repair worked." -ForegroundColor Green }
+}
+if ($r.Code -ne 0) {
+  # The packages are missing, so Tado login, the wake word and the HUD cannot be set up.
+  # Make the desktop shortcuts anyway and say exactly how to finish, instead of leaving nothing behind.
+  try { New-JarvisShortcuts; Write-Host "The desktop shortcuts were made anyway." -ForegroundColor Yellow }
+  catch { Write-JarvisLog "shortcuts after the uv failure: $($_.Exception.Message)" }
+  Exit-Install "uv sync failed: the Python packages could not be installed. Open a NORMAL PowerShell, run these two commands:  uv cache clean  and  uv python install 3.12  - then run $Repo\install-jarvis.ps1 again."
+}
 # 'uv sync' removes hand-added packages, so these are added afterwards. Always start things with 'uv run --no-sync'.
 uv pip install maxminddb maturin pdfplumber psutil huggingface_hub
 if ($LASTEXITCODE -ne 0) { Exit-Install 'uv pip install failed: the helper packages (maxminddb, psutil ...) are missing.' }
@@ -363,9 +478,15 @@ if ($useWake -and -not (Test-WakeWordReady $NpuDir)) {
   Set-Location $Repo
 }
 
-# ---------- 6. language model (LM Studio) ----------
+# ---------- 6. language model (LM Studio; skipped when the AI runs at a provider) ----------
 Write-InstallStep 6 "Language model (LM Studio, a download can take a while)"
 $lmsCmd = Get-LmsCommand
+$chosen = $null
+if ($UseCloud) {
+  $chosen = $ApiModel
+  Write-Host "  Skipped: the AI runs at $ApiProvider over the internet, model $ApiModel." -ForegroundColor Cyan
+}
+if (-not $UseCloud) {
 if (-not $lmsCmd -and $FromWizard) {
   # a fresh LM Studio creates its command line tool only after it has been started once
   $lmsApp = Get-LmStudioApp
@@ -439,14 +560,15 @@ if (-not $lmsCmd) {
     Write-Host "  Model saved: $chosen" -ForegroundColor Green
   }
 }
-$modelPending = ($FromWizard -and (Test-Path (Join-Path $Cfg 'model-download.txt')))
+}
+$modelPending = ((-not $UseCloud) -and $FromWizard -and (Test-Path (Join-Path $Cfg 'model-download.txt')))
 
 # ---------- 7. document search: LM Studio plugin Big RAG (optional; https://lmstudio.ai/mindstudio/big-rag) ----------
 Write-InstallStep 7 "Document search (optional)"
 if ($FromWizard) { $ragAsked = [bool]$WantRag }
 else { $ragAsked = (([string](Read-Host "Set up document search over your own files? Indexing is slow and the feature is fussy (y/N)")).Trim() -match '^[yY]') }
 if ($ragAsked -and -not $lmsCmd) {
-  Write-Host "  LM Studio command 'lms' not found. Run lms bootstrap, open a NEW PowerShell and run this script again." -ForegroundColor Yellow
+  Write-Host "  LM Studio command 'lms' not found. Document search builds its index with the LM Studio plugin Big RAG, so LM Studio is needed for this part even when the AI runs at a provider (your questions are still answered by the provider). Run lms bootstrap, open a NEW PowerShell and run this script again." -ForegroundColor Yellow
 } elseif ($ragAsked) {
   # embedding model: needed by the plugin and by the oracle_search tool (small download)
   Write-Host "  Downloading the embedding model (nomic-embed-text, small)..." -ForegroundColor Cyan
@@ -579,14 +701,73 @@ if (Get-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue
   else { Write-Host "  Fan monitor not installed ($($fr -replace '^FAIL\|', '')). The HUD works without it; see README, live fan speeds." -ForegroundColor Yellow }
 } else { Write-Host "  Skipped. The HUD works without it." }
 
-Write-InstallStep 10 "Web search key and desktop shortcut"
+Write-InstallStep 10 "Web search and your other devices"
+# The wizard page offers Firecrawl, Tavily, DuckDuckGo (no key) or another provider (youcom, serply).
+# The names and the key variables are the ones src\openjarvis\tools\web_search.py reads.
+$wsEngine = ([string]$WebSearchEngine).Trim().ToLower()
 $key = $null
-if ($FromWizard) { $key = $env:JARVIS_FIRECRAWL_KEY; $env:JARVIS_FIRECRAWL_KEY = $null }   # the wizard passes the key through its own process environment, never on a command line
+if ($FromWizard) { $key = $env:JARVIS_WEBSEARCH_KEY; $env:JARVIS_WEBSEARCH_KEY = $null }   # passed through the wizard's own process environment, never on a command line
 else {
-  $sec = Read-Host "Optional: paste your Firecrawl Web Data API key for web search (https://www.firecrawl.dev/, typed hidden, Enter to skip)" -AsSecureString
-  $key = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+  if (-not $wsEngine) { $wsEngine = ([string](Read-Host "Web search provider: firecrawl, tavily, duckduckgo, youcom, serply (Enter to skip)")).Trim().ToLower() }
+  if ($wsEngine -and ($wsEngine -ne 'duckduckgo')) {
+    $sec = Read-Host "Paste the API key for $wsEngine (typed hidden, Enter to skip)" -AsSecureString
+    $key = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+  }
 }
-if ($key) { [Environment]::SetEnvironmentVariable("FIRECRAWL_API_KEY", $key, "User"); [Environment]::SetEnvironmentVariable("OPENJARVIS_WEB_SEARCH_ENGINE", "firecrawl", "User"); Write-Host "key saved as a user environment variable (never in a file)" }
+$wsKnown = @('firecrawl', 'tavily', 'duckduckgo', 'youcom', 'serply')
+if ($wsEngine -and ($wsKnown -notcontains $wsEngine)) {
+  Write-Host "  Web search provider '$wsEngine' is not one Jarvis knows ($($wsKnown -join ', ')). Web search stays off." -ForegroundColor Yellow
+  Write-JarvisLog "unknown web search engine '$wsEngine' came from the wizard"
+  $wsEngine = ''
+}
+$wsKeyVar = switch ($wsEngine) {
+  'firecrawl' { 'FIRECRAWL_API_KEY' }
+  'tavily'    { 'TAVILY_API_KEY' }
+  'youcom'    { 'YOUDOTCOM_API_KEY' }
+  'serply'    { 'SERPLY_API_KEY' }
+  default     { '' }
+}
+if ($wsEngine) {
+  [Environment]::SetEnvironmentVariable('OPENJARVIS_WEB_SEARCH_ENGINE', $wsEngine, 'User')
+  $env:OPENJARVIS_WEB_SEARCH_ENGINE = $wsEngine
+  if ($key -and $wsKeyVar) {
+    [Environment]::SetEnvironmentVariable($wsKeyVar, $key, 'User')
+    Set-Item -Path "Env:$wsKeyVar" -Value $key
+    Write-Host "  Web search: $wsEngine. Key saved as the user environment variable $wsKeyVar (never in a file)." -ForegroundColor Green
+  } elseif ($wsEngine -eq 'duckduckgo') {
+    Write-Host "  Web search: DuckDuckGo (no key needed)." -ForegroundColor Green
+  } else {
+    Write-Host "  Web search: $wsEngine, but no key arrived. A key from an earlier install is kept; otherwise web search stays off." -ForegroundColor Yellow
+  }
+} else { Write-Host "  Web search: off." }
+
+# ---------- the devices of the smart home pages that have no step of their own ----------
+if ($WantOxxify -and $OxxifyIp) {
+  [System.IO.File]::WriteAllText("$Cfg\oxxify-ip.txt", ($OxxifyIp + [Environment]::NewLine), $Utf8)
+  Write-Host "  Oxxify address saved: $OxxifyIp" -ForegroundColor Green
+  Write-Host "  One step left for Oxxify: in the Jarvis folder run   uv run --no-sync python tools\oxxify.py setup   (it asks for the unit password and writes oxxify.json)." -ForegroundColor Yellow
+  Write-JarvisLog 'oxxify address saved; tools\oxxify.py setup still has to be run by hand'
+}
+if ($WantDyson -and $DysonEmail) {
+  [System.IO.File]::WriteAllText("$Cfg\dyson-account.txt", ($DysonEmail + [Environment]::NewLine), $Utf8)
+  Write-Host "  Dyson account saved: $DysonEmail" -ForegroundColor Green
+  if (Test-Path "$Repo\tools\dyson_login.py") {
+    Write-Host "  One step left for Dyson: in the Jarvis folder run   uv run --no-sync python tools\dyson_login.py   (Dyson e-mails you a code)." -ForegroundColor Yellow
+  } else {
+    Write-Host "  The Dyson robot tool is not in this copy, so nothing is controlled yet. Your e-mail address is kept for when it is." -ForegroundColor Yellow
+    Write-JarvisLog 'dyson chosen but tools\dyson_login.py is missing in this copy'
+  }
+}
+if ($WantOpenDevice -and $OpenName) {
+  $devFile = "$Cfg\other-devices.json"
+  $devs = @()
+  if (Test-Path $devFile) { try { $devs = @(Get-Content $devFile -Raw | ConvertFrom-Json) } catch { $devs = @(); Write-JarvisLog 'other-devices.json could not be read, started a new one' } }
+  $devs = @($devs | Where-Object { $_.name -ne $OpenName })
+  $devs += [pscustomobject]@{ name = $OpenName; address = $OpenAddr; does = $OpenWhat }
+  [System.IO.File]::WriteAllText($devFile, ((ConvertTo-Json @($devs) -Depth 4) + [Environment]::NewLine), $Utf8)
+  Write-Host "  Other device saved: $OpenName ($OpenAddr) - $OpenWhat" -ForegroundColor Green
+  Write-Host "  Jarvis knows its name and address now. Do the pairing in its own app (Matter, Home Assistant or your MQTT broker)." -ForegroundColor Yellow
+}
 # ---------- final checks ----------
 Write-Host ""; Write-Host "Checks:" -ForegroundColor Cyan
 Write-CheckResult -Name "lms (LM Studio command)" -Ok ([bool](Get-LmsCommand)) -Hint "open LM Studio once, then run: lms bootstrap"

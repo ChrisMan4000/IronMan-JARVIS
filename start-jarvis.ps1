@@ -53,6 +53,22 @@ $lms = Get-LmsCommand
 # PCs without an NVIDIA card (processor only): one slot, so the long Jarvis prompt stays cached between questions (with 4 slots it was read again from scratch every time, minutes per answer on a Surface)
 $lmsPar = @(); if (-not (Find-NvidiaSmi)) { $lmsPar = @('--parallel', '1') }
 
+# Where the AI runs, written by install-jarvis.ps1: "lmstudio" (on this PC) or "cloud" (an AI provider over
+# the internet, with your API key in a user environment variable). With "cloud" there is no local model to
+# load, so LM Studio is not touched at all and steps 1, 2 and 2b are skipped.
+$JarvisEngine = 'lmstudio'
+$engineFile = Join-Path $JarvisConfigDir 'jarvis-engine.txt'
+if (Test-Path $engineFile) { if ((Get-Content $engineFile -Raw).Trim().ToLower() -eq 'cloud') { $JarvisEngine = 'cloud' } }
+$model = $null
+if ($JarvisEngine -eq 'cloud') {
+  $savedModelFile = Join-Path $JarvisConfigDir 'jarvis-model.txt'
+  if (Test-Path $savedModelFile) { $model = (Get-Content $savedModelFile -Raw).Trim() }
+  if (-not $model) { Exit-WithMessage "No model name was saved for your AI provider. Run the Jarvis installer again and type the model name on the provider page." }
+  if (-not (Test-ModelId $model)) { Exit-WithMessage "The saved provider model name has unexpected characters, refusing to use it: $model" }
+  Write-Host "The AI runs at your provider, model $model. LM Studio is not started." -ForegroundColor Cyan
+}
+
+if ($JarvisEngine -ne 'cloud') {
 # --- Step 1: LM Studio must be running
 Write-Host "Checking LM Studio..." -ForegroundColor Cyan
 # Open the LM Studio window (visible, not hidden in the tray). LM Studio is single-instance: if it is already open this just brings it to the front.
@@ -123,6 +139,7 @@ Start-Job -ScriptBlock {
   try { Invoke-RestMethod -Method Post -Uri $using:warmUrl -Body $b -ContentType 'application/json' -TimeoutSec 300 | Out-Null }
   catch { 'warm-up failed: ' + $_.Exception.Message }   # the job's output is never read: the first answer is just slower
 } | Out-Null
+}   # end of the LM Studio part (skipped when the AI runs at a provider)
 
 # --- Step 3: start the helper programs and the Jarvis server, each in its own terminal tab
 $env:OPENJARVIS_NO_UPDATE_CHECK = '1'   # no "new version available" banner in the server window: Jarvis is updated through the installer, not pip
@@ -132,7 +149,7 @@ Stop-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue; S
 # one tab "Jarvis Services" runs the helper (8765), the HUD web server (5173), the wake word (8766, if set up) and the backup watcher (if present); see tools\services.ps1
 Start-Process wt -WindowStyle Minimized -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Services`" --suppressApplicationTitle powershell -NoExit -ExecutionPolicy Bypass -File `"$root\tools\services.ps1`""
 Start-Sleep -Seconds 2
-Start-Process wt -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Server $JarvisServerPort`" --suppressApplicationTitle powershell -NoExit -Command `"uv run --no-sync jarvis serve --engine lmstudio --model '$model' --port $JarvisServerPort --agent orchestrator`""
+Start-Process wt -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Server $JarvisServerPort`" --suppressApplicationTitle powershell -NoExit -Command `"uv run --no-sync jarvis serve --engine $JarvisEngine --model '$model' --port $JarvisServerPort --agent orchestrator`""
 # --- Step 4: wait for the HUD web server (started by the Services tab) and open the browser RIGHT AWAY.
 # The browser used to come after the server wait, so on a slow first start (speech models are downloaded)
 # it could be 15 minutes late or never show. The HUD's own boot screen waits for the server.
