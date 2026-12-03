@@ -4,7 +4,7 @@
 This document describes the HUD and the programs around it. The general OpenJarvis engine is documented upstream in `docs/architecture/` (overview, engine, agents, memory, security, query flow).
 
 ## 1. In three sentences
-The HUD is one full-screen web page (`hud.html`, vanilla JavaScript drawing on a canvas, plus a WebGL brain) served by a small Vite web server on port 5173, which reads live numbers from a Python helper and talks to the OpenJarvis Python server (FastAPI) that sends questions to a local language model in LM Studio. Speech comes in through a local wake-word service and faster-whisper and goes out through Kokoro or Chatterbox voices, all on your own PC. PowerShell scripts start and stop every service in order, and an Inno Setup installer sets it all up.
+The HUD is one full-screen web page (`hud.html`, vanilla JavaScript drawing on a canvas, plus a WebGL brain) served by a small Vite web server on port 5173, which reads live numbers from a Python helper and talks to the OpenJarvis Python server (FastAPI) that sends questions either to a local language model in LM Studio or, if the installer was told to use an API key, to an AI provider over the internet. Speech comes in through a local wake-word service and faster-whisper and goes out through Kokoro or Chatterbox voices, all on your own PC. PowerShell scripts start and stop every service in order, and an Inno Setup installer sets it all up.
 
 ## 2. Technologies
 | Part | Technology | Where |
@@ -13,6 +13,8 @@ The HUD is one full-screen web page (`hud.html`, vanilla JavaScript drawing on a
 | Web server for the HUD | Vite (Node.js); the main React 19 + TypeScript + Tailwind app and PWA live in the same project | `frontend/` |
 | Jarvis server | Python 3.10+, FastAPI, OpenAI-compatible `/v1` API, started with `uv` | `src/openjarvis/` (`server/`, `engine/`, `agents/`, `memory/`, `speech/`, …) |
 | Language model | LM Studio (local), model, context size and reasoning are switched inside the HUD | port 1234 |
+| Language model (alternative) | An AI provider over the internet: engine `cloud` (OpenAI, Anthropic, Google, OpenRouter and more). Chosen on the first installer page; the key lives in a Windows user environment variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, plus `OPENAI_BASE_URL` for another provider), never in a file | `src/openjarvis/engine/cloud.py` |
+| Which engine is used | `~/.openjarvis/jarvis-engine.txt` holds `lmstudio` or `cloud`, `jarvis-model.txt` the model name; `config.toml` has the matching `[engine] default` | read by `start-jarvis.ps1` |
 | Helper (live numbers) | Python: CPU, network, GPU (nvidia-smi), fans, connections + location, CO2, loaded model, tool lights, benchmark | `tools/hwstats.py`, `tools/helper_*.py` |
 | Wake word | Python service in its own virtual environment (only if set up) | `tools/npu/wake_service.py` |
 | Voice | faster-whisper (listening); Kokoro or Chatterbox (speaking), chosen by the installer | `src/openjarvis/speech/`, `tools/voice-setup.ps1` |
@@ -24,14 +26,14 @@ The HUD is one full-screen web page (`hud.html`, vanilla JavaScript drawing on a
 ## 3. Processes and ports (all on 127.0.0.1 unless noted)
 | Port | Program | Started by |
 |---|---|---|
-| 1234 | LM Studio (model engine) | `start-jarvis.ps1` (step 1–2) |
+| 1234 | LM Studio (model engine) | `start-jarvis.ps1` (step 1–2); **not started at all when `jarvis-engine.txt` says `cloud`** |
 | 8000 | Jarvis server (FastAPI) | `start-jarvis.ps1` (own terminal tab) |
 | 5173 | HUD web server (Vite) | `tools/services.ps1` |
 | 8765 | helper (live numbers) | `tools/services.ps1` |
 | 8766 | wake-word service | `tools/services.ps1` (only if set up) |
 | 8443 | LAN gateway (HTTPS + password, 0.0.0.0) | only after `tools/setup-remote-access.ps1` |
 
-Start order: LM Studio → model → backup watcher, helper, wake word, server → HUD → browser. The **Jarvis** desktop icon starts everything, **Stop Jarvis** (`tools/stop-jarvis.ps1`) stops it all.
+Start order: LM Studio → model → backup watcher, helper, wake word, server → HUD → browser. On the API-key path the first two steps are skipped and the server is started with `--engine cloud`. The **Jarvis** desktop icon starts everything, **Stop Jarvis** (`tools/stop-jarvis.ps1`) stops it all.
 
 ## 4. The HUD page
 * `hud.html` draws every panel on one canvas each frame (`box()`, `tx()` helpers, one unit `u` scales everything to the screen, 5120×1440 down to phones).
@@ -43,12 +45,12 @@ Start order: LM Studio → model → backup watcher, helper, wake word, server �
 * Data in: helper `GET http://127.0.0.1:8765/` (every ~0.8 s), server `/v1` (chat, streaming), weather (Open-Meteo), CO2 (NOAA).
 
 ## 5. Question flow
-Voice (wake word or F6) → faster-whisper → text → HUD → Jarvis server `/v1` → agent (memory, optional tools: web search via Firecrawl, news, documents via Big RAG, Hue, Tado) → LM Studio model → streamed answer → HUD (confidence, sources as links, tool lights) → Kokoro/Chatterbox voice.
+Voice (wake word or F6) → faster-whisper → text → HUD → Jarvis server `/v1` → agent (memory, optional tools: web search via Firecrawl, news, documents via Big RAG, Hue, Tado, Sonos, Oxxify) → LM Studio model **or the AI provider (engine `cloud`)** → streamed answer → HUD (confidence, sources as links, tool lights) → Kokoro/Chatterbox voice.
 
 ## 6. Security and privacy
 * All Jarvis ports listen on `127.0.0.1` only; the optional gateway (8443) adds HTTPS and a password and is the trust boundary for the LAN.
 * `code_interpreter`, `file_read`, `shell_exec` are off by default; upstream analytics are off.
-* Internet use: weather, CO2, one-time downloads (models, wake word, location database) and only if enabled: web search, news feeds, Hue bridge, Tado.
+* Internet use: weather, CO2, one-time downloads (models, wake word, location database) and only if enabled: web search, news feeds, Hue bridge, Tado. **On the API-key path every question also leaves the PC and goes to the chosen AI provider** - that is the one setting that moves the trust boundary off this machine.
 * Secrets (`hue-key.txt`, `tado-token.json`, Firecrawl key, gateway password) stay on the PC and are never shared.
 
 ## 7. Versioning and history
@@ -57,3 +59,4 @@ Voice (wake word or F6) → faster-whisper → text → HUD → Jarvis server `/
 |---|---|---|
 | v1.00 | 2026-11-06 | first numbered release of the HUD: version shown in tab and CORE STATUS; this document |
 | v1.43 | 2026-11-06 | the number after the dot now counts the iterations (git commits that changed the HUD files; 42 before this one); the private home world page has its own number |
+| v1.52 | 2026-12-03 | installer rework: the AI can also run at a provider (engine `cloud`, `jarvis-engine.txt`), new wizard page order with a smart-home gate, new device pages, web search providers, uv error 448 repair. No change to the HUD page itself. |
