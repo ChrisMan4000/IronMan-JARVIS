@@ -21,6 +21,9 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 WizardResizable=yes
+; 2026-12-03: the window is 20 % bigger, because tall pages (web search, other device) cut their own
+; last control off at the bottom and nobody could see the API key box.
+WizardSizePercent=120
 WizardImageFile=wizard-side.bmp,wizard-side-150.bmp,wizard-side-200.bmp
 WizardSmallImageFile=wizard-small.bmp,wizard-small-200.bmp
 SetupIconFile=..\assets\jarvis.ico
@@ -88,7 +91,7 @@ var
   RbEngineLocal, RbEngineApi: TNewRadioButton;
   RbApiAnthropic, RbApiOpenAI, RbApiGoogle, RbApiOther: TNewRadioButton;
   ApiKeyEdit, ApiModelEdit, ApiBaseEdit: TNewEdit;
-  SmartHomeCheck, DysonCheck, OxxifyCheck, OpenCheck: TNewCheckBox;
+  SmartHomeCheck, DysonCheck, OxxifyCheck: TNewCheckBox;
   DysonEmailEdit, OxxifyIpEdit, OpenNameEdit, OpenAddrEdit, OpenWhatEdit: TNewEdit;
   RbWsFirecrawl, RbWsTavily, RbWsDuck, RbWsOther, RbWsNone: TNewRadioButton;
   WsEngineEdit: TNewEdit;
@@ -283,6 +286,45 @@ begin
   if L.Height < ScaleY(30) then Y := Y + ScaleY(15);   { a one-line label can wrap when the mark is added }
 end;
 
+{ A link at a fixed spot, so it can sit on the SAME row as a radio button. X, Ytop and W are unscaled,
+  Ytop is the Y value taken before the radio button was added. Added 2026-12-03 to make tall pages fit. }
+function AddLinkAt(Page: TWizardPage; X, Ytop, W: Integer; const Txt, Url: String): TNewStaticText;
+begin
+  Result := TNewStaticText.Create(Page);
+  Result.Parent := Page.Surface;
+  Result.Left := ScaleX(X);
+  Result.Top := Ytop + ScaleY(2);
+  Result.Width := ScaleX(W);
+  Result.AutoSize := True;
+  Result.Caption := Txt;
+  Result.Font.Color := CCyan;
+  Result.Font.Style := [fsUnderline];
+  Result.Cursor := crHand;
+  Result.Hint := Url;
+  Result.OnClick := @LinkClick;
+end;
+
+{ A label and an edit box on ONE row (label left, box right), instead of two rows. LabelW is unscaled. }
+function AddRowEdit(Page: TWizardPage; var Y: Integer; const Txt: String; LabelW: Integer): TNewEdit;
+var L: TNewStaticText;
+begin
+  L := TNewStaticText.Create(Page);
+  L.Parent := Page.Surface;
+  L.Left := 0;
+  L.Top := Y + ScaleY(4);
+  L.Width := ScaleX(LabelW);
+  L.AutoSize := False;
+  L.Height := ScaleY(16);
+  L.Caption := Txt;
+  L.Font.Color := CText;
+  Result := TNewEdit.Create(Page);
+  Result.Parent := Page.Surface;
+  Result.Left := ScaleX(LabelW + 8);
+  Result.Top := Y;
+  Result.Width := Page.SurfaceWidth - ScaleX(LabelW + 8);
+  Y := Y + ScaleY(28);
+end;
+
 procedure SetRadioText(R: TNewRadioButton; const Txt: String);
 begin
   Lbls[R.Tag].Caption := Txt;
@@ -419,12 +461,6 @@ begin
   SonosClick(nil);
   if DysonCheck <> nil then DysonEmailEdit.Enabled := DysonCheck.Checked;
   if OxxifyCheck <> nil then OxxifyIpEdit.Enabled := OxxifyCheck.Checked;
-  if OpenCheck <> nil then
-  begin
-    OpenNameEdit.Enabled := OpenCheck.Checked;
-    OpenAddrEdit.Enabled := OpenCheck.Checked;
-    OpenWhatEdit.Enabled := OpenCheck.Checked;
-  end;
 end;
 
 procedure RadioLabelClick(Sender: TObject);
@@ -447,7 +483,7 @@ end;
 { ---------- pages ---------- }
 
 procedure InitializeWizard;
-var Y: Integer; Saved: String; Ip8: AnsiString;
+var Y, Y0: Integer; Saved: String; Ip8: AnsiString;   { Y0 = row start, for a link that sits next to a radio button }
 begin
   ThemeWizard;
   WizardForm.BorderStyle := bsSizeable;   { make sure the window frame can be dragged and maximized }
@@ -645,32 +681,27 @@ begin
   { web search key }
   KeyPage := NewPage(RagPage.ID, 'Web search (optional)', 'Lets Jarvis look things up on the internet.');
   Y := 0;
-  AddText(KeyPage, Y, 'Pick who does the searching. Your search words are sent to that provider. The first three have a free plan; click the link to make a key, then paste it below.', CText, False);
-  RbWsFirecrawl := AddRadio(KeyPage, Y, 'Firecrawl   (free credits; can also read a whole page)');
-  AddLink(KeyPage, Y, 'Get a Firecrawl key', 'https://www.firecrawl.dev/app/api-keys');
-  RbWsTavily := AddRadio(KeyPage, Y, 'Tavily   (free plan, search made for AI)');
-  AddLink(KeyPage, Y, 'Get a Tavily key', 'https://app.tavily.com/home');
-  RbWsDuck := AddRadio(KeyPage, Y, 'DuckDuckGo   (no key needed, free, fewer results)');
-  AddLink(KeyPage, Y, 'DuckDuckGo', 'https://duckduckgo.com');
-  RbWsOther := AddRadio(KeyPage, Y, 'Another provider   (type its name: youcom or serply)');
-  AddLink(KeyPage, Y, 'Get a You.com key', 'https://api.you.com/');
-  AddLink(KeyPage, Y, 'Get a Serply key', 'https://serply.io/');
-  RbWsNone := AddRadio(KeyPage, Y, 'No web search');
-  RbWsNone.Checked := True;
-  AddText(KeyPage, Y, 'Name of the other provider:', CText, False);
+  { 2026-12-03: every provider is now ONE row (radio left, its link right). The old layout was so tall that
+    the API key box ended up below the bottom edge of the page and could not be filled in at all. }
+  AddText(KeyPage, Y, 'Pick who does the searching. Your search words are sent to that provider. Click the link on the right to make a free key, then paste it in the box below.', CText, False);
+  Y0 := Y; RbWsFirecrawl := AddRadio(KeyPage, Y, 'Firecrawl   (free credits, reads whole pages)');
+  AddLinkAt(KeyPage, 250, Y0, 130, 'Get a Firecrawl key', 'https://www.firecrawl.dev/app/api-keys');
+  Y0 := Y; RbWsTavily := AddRadio(KeyPage, Y, 'Tavily   (free plan, made for AI)');
+  AddLinkAt(KeyPage, 250, Y0, 130, 'Get a Tavily key', 'https://app.tavily.com/home');
+  Y0 := Y; RbWsDuck := AddRadio(KeyPage, Y, 'DuckDuckGo   (no key needed, fewer results)');
+  Y0 := Y; RbWsOther := AddRadio(KeyPage, Y, 'Another provider:');
   WsEngineEdit := TNewEdit.Create(KeyPage);
   WsEngineEdit.Parent := KeyPage.Surface;
-  WsEngineEdit.Left := 0; WsEngineEdit.Top := Y; WsEngineEdit.Width := ScaleX(160);
+  WsEngineEdit.Left := ScaleX(120); WsEngineEdit.Top := Y0; WsEngineEdit.Width := ScaleX(110);
   WsEngineEdit.Enabled := False;
-  Y := Y + ScaleY(30);
-  AddText(KeyPage, Y, 'Your API key:', CText, False);
-  KeyEdit := TNewEdit.Create(KeyPage);
-  KeyEdit.Parent := KeyPage.Surface;
-  KeyEdit.Left := 0; KeyEdit.Top := Y; KeyEdit.Width := KeyPage.SurfaceWidth;
+  AddLinkAt(KeyPage, 250, Y0, 80, 'You.com key', 'https://api.you.com/');
+  AddLinkAt(KeyPage, 330, Y0, 80, 'Serply key', 'https://serply.io/');
+  RbWsNone := AddRadio(KeyPage, Y, 'No web search');
+  RbWsNone.Checked := True;
+  KeyEdit := AddRowEdit(KeyPage, Y, 'Your API key:', 80);
   KeyEdit.PasswordChar := '*';
-  Y := Y + ScaleY(30);
   KeyEdit.Enabled := False;
-  AddText(KeyPage, Y, 'The key is stored as a Windows user environment variable on this PC only, never in a file in the project.', CText, False);
+  AddText(KeyPage, Y, 'Type youcom or serply in the small box only for "Another provider". The key is kept as a Windows user environment variable on this PC only, never in a file in the project.', CText, False);
   if RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'FIRECRAWL_API_KEY', Saved) and (Saved <> '') then
     AddText(KeyPage, Y, 'A Firecrawl key is already saved on this PC. Pick Firecrawl and leave the box empty to keep it.', COrange, False);
 
@@ -749,29 +780,18 @@ begin
   { ---------- any other device: open standards or a wish ---------- }
   OpenPage := NewPage(OxxifyPage.ID, 'Any other device (optional)', 'Open standards, or a device Jarvis does not know yet.');
   Y := 0;
-  AddText(OpenPage, Y, 'Jarvis can also reach devices that follow an open standard: Matter, Home Assistant and MQTT. Type what you have and the setup writes the name and address into your settings, so Jarvis knows it; the pairing itself is done in that app.', CText, False);
-  AddLink(OpenPage, Y, 'Matter', 'https://csa-iot.org/all-solutions/matter/');
-  AddLink(OpenPage, Y, 'Home Assistant', 'https://www.home-assistant.io/');
-  AddLink(OpenPage, Y, 'MQTT', 'https://mqtt.org/');
-  OpenCheck := AddCheck(OpenPage, Y, 'Add another device');
-  AddText(OpenPage, Y, 'The name you want to say to Jarvis (for example: the blinds):', CText, False);
-  OpenNameEdit := TNewEdit.Create(OpenPage);
-  OpenNameEdit.Parent := OpenPage.Surface;
-  OpenNameEdit.Left := 0; OpenNameEdit.Top := Y; OpenNameEdit.Width := ScaleX(260);
-  OpenNameEdit.Enabled := False;
-  Y := Y + ScaleY(30);
-  AddText(OpenPage, Y, 'Its address (IP address, or the web address of Home Assistant or your MQTT broker):', CText, False);
-  OpenAddrEdit := TNewEdit.Create(OpenPage);
-  OpenAddrEdit.Parent := OpenPage.Surface;
-  OpenAddrEdit.Left := 0; OpenAddrEdit.Top := Y; OpenAddrEdit.Width := OpenPage.SurfaceWidth;
-  OpenAddrEdit.Enabled := False;
-  Y := Y + ScaleY(30);
-  AddText(OpenPage, Y, 'What should it do (for example: open and close the blinds):', CText, False);
-  OpenWhatEdit := TNewEdit.Create(OpenPage);
-  OpenWhatEdit.Parent := OpenPage.Surface;
-  OpenWhatEdit.Left := 0; OpenWhatEdit.Top := Y; OpenWhatEdit.Width := OpenPage.SurfaceWidth;
-  OpenWhatEdit.Enabled := False;
-  Y := Y + ScaleY(30);
+  { 2026-12-03: no tick box any more. The three boxes were greyed out until the box was ticked, which looked
+    broken, and the page was so tall that the last link was cut off. Typing a name is the "yes" now. }
+  AddText(OpenPage, Y, 'Jarvis can also reach devices that follow an open standard. Type what you have and the setup writes the name and address into your settings; the pairing itself is done in that app. Leave the boxes empty if you have none.', CText, False);
+  Y0 := Y;
+  AddLinkAt(OpenPage, 0, Y0, 70, 'Matter', 'https://csa-iot.org/all-solutions/matter/');
+  AddLinkAt(OpenPage, 80, Y0, 110, 'Home Assistant', 'https://www.home-assistant.io/');
+  AddLinkAt(OpenPage, 200, Y0, 60, 'MQTT', 'https://mqtt.org/');
+  Y := Y + ScaleY(24);
+  OpenNameEdit := AddRowEdit(OpenPage, Y, 'Name you say to Jarvis:', 150);
+  OpenAddrEdit := AddRowEdit(OpenPage, Y, 'Its address (IP or web address):', 150);
+  OpenWhatEdit := AddRowEdit(OpenPage, Y, 'What should it do:', 150);
+  AddText(OpenPage, Y, 'Example: name "the blinds", address 192.168.1.50, what it does "open and close the blinds".', CText, False);
   AddLink(OpenPage, Y, 'Device missing? Ask for it on GitHub', 'https://github.com/ChrisMan4000/IronMan-JARVIS/issues/new');
 
   { home city: ATMOSPHERICS weather and the world-map home point (tools\set-home-city.ps1 writes frontend\public\hud-home.js) }
@@ -1028,6 +1048,7 @@ begin
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
+var Sv: String;
 begin
   Result := True;
   if CurPageID = ApiPage.ID then
@@ -1065,6 +1086,17 @@ begin
       Result := False;
       Exit;
     end;
+    { 2026-12-03: Firecrawl with an empty box was accepted even when no key was saved on the PC, so web
+      search was switched on without a key and never worked. Only a key already on the PC may stay empty. }
+    if RbWsFirecrawl.Checked and (Trim(KeyEdit.Text) = '') then
+    begin
+      if not (RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'FIRECRAWL_API_KEY', Sv) and (Sv <> '')) then
+      begin
+        MsgBox('Please paste your Firecrawl key, or pick DuckDuckGo (no key needed) or No web search.', mbError, MB_OK);
+        Result := False;
+        Exit;
+      end;
+    end;
   end;
   if CurPageID = OxxifyPage.ID then
     if OxxifyCheck.Checked and (not ValidIp(Trim(OxxifyIpEdit.Text))) then
@@ -1074,9 +1106,9 @@ begin
       Exit;
     end;
   if CurPageID = OpenPage.ID then
-    if OpenCheck.Checked and (Trim(OpenNameEdit.Text) = '') then
+    if (Trim(OpenNameEdit.Text) = '') and ((Trim(OpenAddrEdit.Text) <> '') or (Trim(OpenWhatEdit.Text) <> '')) then
     begin
-      MsgBox('Please type the name you want to say to Jarvis for that device, or untick the box.', mbError, MB_OK);
+      MsgBox('Please type the name you want to say to Jarvis for that device, or clear the other boxes.', mbError, MB_OK);
       Result := False;
       Exit;
     end;
@@ -1115,7 +1147,7 @@ begin
   if SonosCheck.Checked then S := S + Space + 'Sonos speaker (' + Trim(SonosIpEdit.Text) + ')' + NewLine;
   if DysonCheck.Checked then S := S + Space + 'Dyson robot vacuum' + NewLine;
   if OxxifyCheck.Checked then S := S + Space + 'Oxxify ventilation (' + Trim(OxxifyIpEdit.Text) + ')' + NewLine;
-  if OpenCheck.Checked then S := S + Space + 'Other device: ' + Trim(OpenNameEdit.Text) + NewLine;
+  if Trim(OpenNameEdit.Text) <> '' then S := S + Space + 'Other device: ' + Trim(OpenNameEdit.Text) + NewLine;
   if WakeCheck.Checked then S := S + Space + 'Wake word "Hey Jarvis"' + NewLine;
   if RbEngineApi.Checked then M := 'API key, provider ' + ApiProviderName() + ', model ' + Trim(ApiModelEdit.Text)
   else if RbOnYes.Checked and (OnlineRepo <> '') then M := 'newest found online' + NewLine + Space + Space + OnlineRepo + ' (about ' + OnlineGB + ' GB)' + NewLine + Space + Space + '(tested after the download)'
@@ -1195,7 +1227,7 @@ begin
   if RagCheck.Checked then Opts := Opts + ' -WantRag -RagDocsDir ''' + PsQuote(Trim(RagDocsEdit.Text)) + ''' -RagIndexDir ''' + PsQuote(Trim(RagIndexEdit.Text)) + '''';
   if DysonCheck.Checked then Opts := Opts + ' -WantDyson -DysonEmail ''' + PsQuote(Trim(DysonEmailEdit.Text)) + '''';
   if OxxifyCheck.Checked then Opts := Opts + ' -WantOxxify -OxxifyIp ''' + Trim(OxxifyIpEdit.Text) + '''';
-  if OpenCheck.Checked then Opts := Opts + ' -WantOpenDevice -OpenName ''' + PsQuote(Trim(OpenNameEdit.Text)) + ''' -OpenAddr ''' + PsQuote(Trim(OpenAddrEdit.Text)) + ''' -OpenWhat ''' + PsQuote(Trim(OpenWhatEdit.Text)) + '''';
+  if Trim(OpenNameEdit.Text) <> '' then Opts := Opts + ' -WantOpenDevice -OpenName ''' + PsQuote(Trim(OpenNameEdit.Text)) + ''' -OpenAddr ''' + PsQuote(Trim(OpenAddrEdit.Text)) + ''' -OpenWhat ''' + PsQuote(Trim(OpenWhatEdit.Text)) + '''';
   if WsEngineName() <> '' then Opts := Opts + ' -WebSearchEngine ''' + PsQuote(WsEngineName()) + '''';
   if RbEngineLocal.Checked then
   begin
