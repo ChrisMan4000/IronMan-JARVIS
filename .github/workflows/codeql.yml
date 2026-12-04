@@ -1,0 +1,61 @@
+# Code scanning for MY OWN code only (added 2026-12-04).
+# Dependabot alerts cover the packages this project depends on; this workflow covers
+# the files I wrote. It is scoped on purpose to tools/ and frontend/public/ so the
+# forked upstream code does not fill the Security tab with findings I will not fix.
+# CodeQL has no PowerShell support, so tools\*.ps1 is not analysed by it.
+name: CodeQL (own code)
+
+on:
+  push:
+    branches: ["ironman"]
+    paths:
+      - "tools/**"
+      - "frontend/public/**"
+      - ".github/workflows/codeql.yml"
+  pull_request:
+    branches: ["ironman"]
+    paths:
+      - "tools/**"
+      - "frontend/public/**"
+  schedule:
+    # Weekly, Monday 05:27 UTC (off the hour on purpose: runner queues are busy at :00).
+    - cron: "27 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ["python", "javascript-typescript"]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Initialise CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          # Only my own folders. Everything else in the fork is ignored.
+          config: |
+            paths:
+              - tools
+              - frontend/public
+            paths-ignore:
+              - frontend/public/vendor
+
+      - name: Analyse
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
