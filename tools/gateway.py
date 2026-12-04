@@ -50,7 +50,12 @@ COOKIE = "jarvis_gw"
 SECONDS_PER_DAY = 24 * 60 * 60
 SESSION_SECONDS = 30 * SECONDS_PER_DAY  # a login lasts 30 days
 PBKDF2_ITERATIONS = 200000
-MIN_PASSWORD = 8
+MIN_PASSWORD = 8  # shortest password --set-password accepts
+# A user env var may lower it on one machine (home LAN only, your own risk).
+try:
+    MIN_PASSWORD = max(1, int(os.environ["JARVIS_GATEWAY_MIN_PASSWORD"]))
+except (KeyError, ValueError):
+    pass
 MAX_TRIES = 5  # wrong passwords in a row before a lockout
 LOCKOUT_SECONDS = 300
 # The services behind the gateway (all on this PC only).
