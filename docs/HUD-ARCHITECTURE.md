@@ -59,4 +59,5 @@ Voice (wake word or F6) → faster-whisper → text → HUD → Jarvis server `/
 |---|---|---|
 | v1.00 | 2026-11-06 | first numbered release of the HUD: version shown in tab and CORE STATUS; this document |
 | v1.43 | 2026-11-06 | the number after the dot now counts the iterations (git commits that changed the HUD files; 42 before this one); the private home world page has its own number |
+| v1.53 | 2026-12-05 | Tado: "new code" and "skip" buttons in the setup, Tado login in the HUD settings (SMART HOME) |
 | v1.52 | 2026-12-03 | installer rework: the AI can also run at a provider (engine `cloud`, `jarvis-engine.txt`), new wizard page order with a smart-home gate, new device pages, web search providers, uv error 448 repair. No change to the HUD page itself. |
