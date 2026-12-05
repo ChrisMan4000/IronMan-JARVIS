@@ -652,17 +652,25 @@ if ($useTado) {
   if (-not $FromWizard) { uv run --no-sync python tools\tado_login.py }
   elseif (Test-Path "$Cfg\tado-token.json") { Write-Host "Tado login already saved." }
   else {
-    Write-WizardLine $StatusFile "STEP 9|Tado: on the page that opens, sign in to your Tado account first, then approve (asks after 2 minutes whether to go on)"
-    $tOut = Join-Path $env:TEMP 'tado-login-out.txt'; Remove-Item $tOut -ErrorAction SilentlyContinue
-    $tErr = Join-Path $env:TEMP 'tado-login-err.txt'; Remove-Item $tErr -ErrorAction SilentlyContinue
-    $env:JARVIS_TADO_NO_BROWSER = '1'   # this script opens the login page itself; without this tado_login.py opens a SECOND tab
-    $tp = Start-Process -FilePath uv -ArgumentList 'run','--no-sync','python','-u','tools\tado_login.py' -WorkingDirectory $Repo -RedirectStandardOutput $tOut -RedirectStandardError $tErr -NoNewWindow -PassThru
-    Remove-Item Env:\JARVIS_TADO_NO_BROWSER -ErrorAction SilentlyContinue
-    $opened = $false; $waited = 0
-    while (-not $tp.HasExited) {
-      for ($w = 0; $w -lt 60 -and -not $tp.HasExited; $w++) {   # one round = 2 minutes
+    # The wizard shows two buttons while a "Tado:" step line is up; they drop these flag files.
+    $tNew = "$StatusFile.tado-new"; $tSkip = "$StatusFile.tado-skip"
+    Remove-Item $tNew, $tSkip -ErrorAction SilentlyContinue
+    $tOut = Join-Path $env:TEMP 'tado-login-out.txt'; $tErr = Join-Path $env:TEMP 'tado-login-err.txt'
+    do {
+      $again = $false
+      Remove-Item $tOut, $tErr -ErrorAction SilentlyContinue
+      Write-WizardLine $StatusFile "STEP 9|Tado: sign in on the page that opens, then approve (buttons below: new code, or skip)"
+      $env:JARVIS_TADO_NO_BROWSER = '1'   # this script opens the login page itself; without this tado_login.py opens a SECOND tab
+      $tp = Start-Process -FilePath uv -ArgumentList 'run','--no-sync','python','-u','tools\tado_login.py' -WorkingDirectory $Repo -RedirectStandardOutput $tOut -RedirectStandardError $tErr -NoNewWindow -PassThru
+      Remove-Item Env:\JARVIS_TADO_NO_BROWSER -ErrorAction SilentlyContinue
+      $opened = $false; $waited = 0
+      while (-not $tp.HasExited) {
         Start-Sleep -Seconds 2
         $waited += 2
+        if (Test-Path $tNew) { Remove-Item $tNew -ErrorAction SilentlyContinue; $again = $true; break }
+        if (Test-Path $tSkip) { Remove-Item $tSkip -ErrorAction SilentlyContinue; break }
+        if ($waited -eq 300) { Write-WizardLine $StatusFile "STEP 9|Tado: the code expired. Click new code, or skip (skips by itself in 2 minutes)" }
+        if ($waited -ge 420) { break }
         if ($opened) { continue }
         $all = ''; foreach ($f in $tOut, $tErr) { if (Test-Path $f) { $all += (Get-Content $f -Raw -ErrorAction SilentlyContinue) + "`n" } }
         $m = [regex]::Match($all, 'https://[^\s"''<>]*user_code[^\s"''<>]*')
@@ -673,15 +681,12 @@ if ($useTado) {
           $opened = $true
         }
       }
-      if ($tp.HasExited) { break }
-      if ($waited -ge 300) { Write-Host "Tado login code expired (5 minutes)." -ForegroundColor Yellow; break }   # the login code is only valid about 5 minutes
-      $ans = 7   # 6 = Yes (keep waiting), 7 = No (continue the installation)
-      try { $ans = (New-Object -ComObject WScript.Shell).Popup("Tado has not confirmed the login yet ($waited seconds).`n`nYes = wait 2 more minutes`nNo = continue the installation without Tado (you can run tools\tado_login.py later)", 0, 'Jarvis setup: Tado login', 4 + 32) } catch { $ans = 7 }
-      if ($ans -ne 6) { Write-Host "You chose to continue without Tado." -ForegroundColor Yellow; break }
-      Write-WizardLine $StatusFile "STEP 9|Tado: still waiting for your approval"
-    }
-    foreach ($f in $tOut, $tErr) { if (Test-Path $f) { Write-Host "  [tado output] $((Get-Content $f -Raw) -replace '\s+',' ')" } }   # kept in the install log for troubleshooting
-    if (-not $tp.HasExited) { Stop-Process -Id $tp.Id -Force; Write-Host "Tado login timed out. Run tools\tado_login.py later (README)." -ForegroundColor Yellow }
+      if (-not $tp.HasExited) { taskkill.exe /PID $tp.Id /T /F | Out-Null }
+      foreach ($f in $tOut, $tErr) { if (Test-Path $f) { Write-Host "  [tado output] $((Get-Content $f -Raw) -replace '\s+',' ')" } }   # kept in the install log for troubleshooting
+    } while ($again)
+    if (Test-Path "$Cfg\tado-token.json") { Write-Host "Tado login saved." }
+    else { Write-Host "Tado is not logged in yet. Set it up later in the HUD: settings (gear) > SMART HOME > TADO LOGIN." -ForegroundColor Yellow }
+    Write-WizardLine $StatusFile "STEP 9|Smart home setup finished"
   }
 }
 

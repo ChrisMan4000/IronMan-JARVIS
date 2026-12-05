@@ -132,6 +132,7 @@
     row('MICROPHONE', '<select data-k="mic" id="jvMic"><option value="">System default</option></select>') + '</div>' +
     '<div class="jvsec"><h2>CHAT</h2>' + row('SHOW TOKENS', tg('tokens')) + hint('Token counter, lower right of the chat box') + row('SHOW CONFIDENCE', tg('conf')) + hint('"95% confidence" in each reply') +
     row('REPLY LANGUAGE', seg('reply_language', ['auto', 'en'], ['SAME AS ME', 'ALWAYS EN'])) + '</div>' +
+    '<div class="jvsec"><h2>SMART HOME</h2>' + row('TADO LOGIN', '<button class="jvbtn" id="jvTado">NEW CODE</button>') + '<div class="jvhint" id="jvTadoMsg">Opens Tado in a new tab: sign in, then approve within 5 minutes</div></div>' +
     '<div class="jvln"></div><div class="jvft"><small id="jvsSaved">SAVED \u00b7 KEPT AFTER RESTART</small><button class="jvbtn" id="jvReset">RESET</button></div></div>';
   const fly = document.createElement('div'); fly.id = 'jvFly'; fly.className = 'jvrug hide';
   fly.innerHTML = '<div class="jvph"><h1>CHATTERBOX</h1><small>VOICES</small></div><div class="jvln"></div><div class="jvsec"><div id="jvCbList"></div><div id="jvOwn"></div>' +
@@ -141,6 +142,26 @@
     '<div class="jvhint" style="margin:2px 0 8px">23 languages built in, no packs needed. A language Chatterbox cannot speak is answered in that language, spoken with the English voice.</div></div>';
   const link = document.createElement('div'); link.id = 'jvLink';
   document.body.append(gear, pn, fly, link);
+
+  /* Tado login: new device code through the helper (/tadosetup) */
+  (function () {
+    const btn = pn.querySelector('#jvTado'), msg = pn.querySelector('#jvTadoMsg');
+    const api = a => fetch((location.port === '8443' ? '/helper' : 'http://127.0.0.1:8765') + '/tadosetup?action=' + a).then(r => r.json());
+    const say = t => { msg.textContent = t };
+    let timer = 0;
+    const TXT = { logged_in: 'TADO: LOGGED IN', waiting: 'WAITING FOR YOUR APPROVAL...', failed: 'NOT APPROVED. CLICK NEW CODE TO TRY AGAIN', none: 'TADO: NOT SET UP' };
+    const poll = () => api('status').then(j => { say(TXT[j.state] || j.text); if (j.state !== 'waiting') clearInterval(timer) }).catch(() => { say('HELPER NOT REACHABLE'); clearInterval(timer) });
+    btn.onclick = () => {
+      const w = window.open('', '_blank'); clearInterval(timer); say('GETTING A NEW CODE...');
+      api('start').then(j => {
+        if (!j.ok || !/^https:\/\/[a-z.]*tado\.com\//.test(j.url)) { if (w) w.close(); say(j.text || 'NO LINK'); return }
+        if (w) { w.opener = null; w.location = j.url }
+        msg.textContent = ''; const a = document.createElement('a'); a.href = j.url; a.target = '_blank'; a.rel = 'noopener'; a.style.color = 'inherit'; a.textContent = 'OPEN TADO LOGIN PAGE'; msg.append(a);
+        timer = setInterval(poll, 5000);
+      }).catch(() => { if (w) w.close(); say('HELPER NOT REACHABLE') });
+    };
+    gear.addEventListener('click', () => { if (!timer) api('status').then(j => say(TXT[j.state] || j.text)).catch(() => {}) });
+  })();
 
   /* ---------- controls ---------- */
   const fmt = r => { const v = +r.value; return r.dataset.f === 'x' ? (v / 100).toFixed(2) + 'x' : r.dataset.f === 'd' ? (v / 100).toFixed(2) : v + '%' };

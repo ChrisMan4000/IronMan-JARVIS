@@ -31,6 +31,7 @@ from helper_http import (
     trusted_tool_route,
 )
 
+from helper_tado import serve_tado_setup
 from openjarvis.tools.hue_set import HueSetTool
 from openjarvis.tools.oracle_search import OracleSearchTool
 from openjarvis.tools.rss_news import FEEDS, RssNewsTool
@@ -103,6 +104,7 @@ ROUTES: dict[str, Route] = {
     "/": lambda h: send(h, 200, helper_stats.live.snapshot()),
     "/hue": trusted_tool_route("hue", _hue),
     "/tado": trusted_tool_route("tado", _tado),
+    "/tadosetup": serve_tado_setup,
     "/news": trusted_tool_route("news", _news),
     "/search": trusted_tool_route("search", _search, SEARCH_REPLY_CHARS),
     "/docsearch": trusted_tool_route("docsearch", _docs, SEARCH_REPLY_CHARS),

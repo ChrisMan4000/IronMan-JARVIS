@@ -96,6 +96,7 @@ var
   RbWsFirecrawl, RbWsTavily, RbWsDuck, RbWsOther, RbWsNone: TNewRadioButton;
   WsEngineEdit: TNewEdit;
   ClipBtn, RagDocsBtn, RagIndexBtn: TNewButton;
+  TadoNewBtn, TadoSkipBtn: TNewButton;
   HueCheck, TadoCheck, SonosCheck, WakeCheck, RagCheck, VoiceCheck: TNewCheckBox;
   HueIpEdit, SonosIpEdit, KeyEdit, CityEdit, RagDocsEdit, RagIndexEdit: TNewEdit;
   RbExist, RbT1, RbT2, RbT3, RbSkip, VoiceRbKokoro, VoiceRbChatterbox: TNewRadioButton;
@@ -482,6 +483,25 @@ end;
 
 { ---------- pages ---------- }
 
+procedure TadoNewClick(Sender: TObject);
+begin
+  SaveStringToFile(StatusPath + '.tado-new', 'x', False);
+end;
+
+procedure TadoSkipClick(Sender: TObject);
+begin
+  SaveStringToFile(StatusPath + '.tado-skip', 'x', False);
+end;
+
+function TadoButton(X, W: Integer; const Txt: String): TNewButton;
+begin
+  Result := TNewButton.Create(WizardForm);
+  Result.Parent := WizardForm.InstallingPage;
+  Result.SetBounds(X, WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(16), W, ScaleY(28));
+  Result.Caption := Txt;
+  Result.Visible := False;
+end;
+
 procedure InitializeWizard;
 var Y, Y0: Integer; Saved: String; Ip8: AnsiString;   { Y0 = row start, for a link that sits next to a radio button }
 begin
@@ -493,6 +513,10 @@ begin
   WizardForm.PageNameLabel.Width := WizardForm.WizardSmallBitmapImage.Left - WizardForm.PageNameLabel.Left - ScaleX(8);   { the texts must not cover the logo }
   WizardForm.PageDescriptionLabel.Width := WizardForm.WizardSmallBitmapImage.Left - WizardForm.PageDescriptionLabel.Left - ScaleX(8);
   StatusPath := ExpandConstant('{tmp}\jarvis-status.txt');
+  TadoNewBtn := TadoButton(0, ScaleX(240), 'Open browser with new Tado code');
+  TadoNewBtn.OnClick := @TadoNewClick;
+  TadoSkipBtn := TadoButton(ScaleX(252), ScaleX(120), 'Skip Tado');
+  TadoSkipBtn.OnClick := @TadoSkipClick;
   ModelsDetected := False;
   SetupCode := 0;
 
@@ -1202,6 +1226,8 @@ begin
           N := StrToIntDef(Copy(L, 6, P - 6), 0);
           WizardForm.ProgressGauge.Position := N;
           WizardForm.StatusLabel.Caption := 'Step ' + IntToStr(N) + ' of 10: ' + Copy(L, P + 1, 200);
+          TadoNewBtn.Visible := Pos('|Tado:', L) > 0;
+          TadoSkipBtn.Visible := TadoNewBtn.Visible;
         end;
         Shown := True;
       end;
@@ -1360,7 +1386,7 @@ begin
     if RagCheck.Checked then
       S := S + '3. Document search: the folders you chose are saved. In LM Studio open a chat and enable the Big RAG plugin; if it shows empty folders, enter the ones from the install log (README, Document search).' + #13#10;
     if TadoCheck.Checked then
-      S := S + '4. Tado login did not finish? Run tools\tado_login.py in the Jarvis folder.' + #13#10;
+      S := S + '4. Tado login did not finish? In the HUD open settings (gear), SMART HOME, TADO LOGIN.' + #13#10;
     S := S + 'Optional: to use the HUD from your phone or another PC in your home network, run tools\setup-remote-access.ps1 in the Jarvis folder (README).' + #13#10;
     WizardForm.FinishedLabel.Caption := S;
   end;
