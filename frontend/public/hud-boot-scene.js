@@ -46,7 +46,7 @@ window.JarvisBootScene = function (env) {
   if (!compact) {
     addPiece({ lines: [[[WING.xl - CX, 0], [WING.gl - CX, 0]]], lineWidth: 1, alpha: 0.25, wing: 1 });
     addPiece({ lines: [[[WING.gr2 - CX, 0], [WING.xr - CX, 0]]], lineWidth: 1, alpha: 0.25, wing: 1 });
-    const graphs = [['CPU LOAD %', COLOR.sky], ['GPU LOAD %', COLOR.blue], ['GPU POWER W', COLOR.orange], ['GPU TEMP C', COLOR.orange], ['LINK LATENCY', COLOR.green], ['SYNAPSE (SIM)', COLOR.cyan]];
+    const graphs = [['CPU LOAD %', COLOR.blue], ['GPU LOAD %', COLOR.orange], ['GPU POWER W', COLOR.orange], ['GPU TEMP C', COLOR.orange], ['LINK LATENCY', COLOR.green], ['SYNAPSE (SIM)', COLOR.cyan]];
     graphs.forEach(([name, color], k) => {
       const rowY = WING.y0 + k * WING.rh, bars = [], count = Math.floor(WING.wl / (6 * u));
       let v = 0.5;
@@ -61,7 +61,7 @@ window.JarvisBootScene = function (env) {
       addPiece({ polys: bars, texts, lines: [baseline], color, lineWidth: 1, wing: 1 });
     });
     ['CPU FAN', 'PUMP FAN', 'GPU FAN', 'SYSTEM FAN #1', 'SYSTEM FAN #2', 'SYSTEM FAN #3'].forEach((name, k) => {
-      const rowY = WING.y0 + k * WING.rh, color = k % 2 ? COLOR.orange : COLOR.blue, level = 0.3 + random() * 0.6;
+      const rowY = WING.y0 + k * WING.rh, color = k == 2 ? COLOR.orange : COLOR.blue, level = 0.3 + random() * 0.6;
       const texts = [{ s: name, x: WING.x1 - CX, y: rowY + 12 * u - CY, sz: 11 * u, col: COLOR.dim, ta: 'left' }];
       if (!k) texts.push({ s: 'FAN SPEEDS // LIVE', x: WING.x1 - CX, y: WING.y0 - 16 * u - CY, sz: 14 * u, col: COLOR.cyan, ta: 'left' });
       addPiece({ polys: [{ pts: rectPoints(WING.x1 - CX, rowY + 20 * u - CY, WING.wr, 10 * u), col: color, al: 0.25 }, { pts: rectPoints(WING.x1 - CX, rowY + 20 * u - CY, WING.wr * level, 10 * u), col: color, al: 0.9 }], texts, wing: 1 });
@@ -95,7 +95,7 @@ window.JarvisBootScene = function (env) {
   }
   // live gauges: GPU load, graphics memory, processor load (from hud.html's hw when the helper answers)
   const gaugeValue = [(s) => s.gpu && s.gpu.load / 100, (s) => s.gpu && s.gpu.mem_used / s.gpu.mem_total, (s) => (s.cpu_load || 0) / 100];
-  [['GPU', 0.6, COLOR.orange], ['VRAM', 0.7, COLOR.red], ['CPU', 0.3, COLOR.yellow]].forEach(([label, start, color], k) => {
+  [['GPU', 0.6, COLOR.orange], ['VRAM', 0.7, COLOR.orange], ['CPU', 0.3, COLOR.blue]].forEach(([label, start, color], k) => {
     const c = polar(coreR * 1.64, PI / 2 + (k - 1) * 0.3), move = (q) => [q[0] + c[0], q[1] + c[1]];
     const ring = { points: arcPoints(15 * u, 0, TAU, 24).map(move), alpha: 0.25 }, arc = arcPoints(15 * u, -PI / 2, -PI / 2 + TAU * start, 18).map(move);
     addPiece({

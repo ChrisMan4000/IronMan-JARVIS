@@ -6,7 +6,7 @@
 ; Works with Inno Setup 6 (no callbacks used). Colors in the code are BGR: $FFD319 = HUD cyan #19d3ff, $3D9AFF = HUD orange #ff9a3d.
 [Setup]
 AppName=IronMan J.A.R.V.I.S.
-AppVersion=1.53
+AppVersion=1.54
 AppPublisher=ChrisMan4000
 AppPublisherURL=https://github.com/ChrisMan4000/IronMan-JARVIS
 ; Windows Settings > Apps searches the plain text of this name. "J.A.R.V.I.S." with dots does NOT

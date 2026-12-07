@@ -82,6 +82,7 @@ live = LiveStats(
         "conns": [],
         "cpu_load": 0,
         "cpu_temp": None,
+        "ram": None,
         "gpu": None,
         "net": {
             "down_pct": 0,
@@ -111,6 +112,37 @@ def cpu_times() -> tuple[int, int]:
         ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)
     )
     return idle.ticks(), kernel.ticks() + user.ticks()
+
+
+class MemStatus(ctypes.Structure):
+    """Windows MEMORYSTATUSEX."""
+
+    _fields_ = [
+        ("length", wintypes.DWORD),
+        ("load", wintypes.DWORD),
+        ("total_phys", ctypes.c_ulonglong),
+        ("avail_phys", ctypes.c_ulonglong),
+        ("total_page", ctypes.c_ulonglong),
+        ("avail_page", ctypes.c_ulonglong),
+        ("total_virt", ctypes.c_ulonglong),
+        ("avail_virt", ctypes.c_ulonglong),
+        ("avail_ext", ctypes.c_ulonglong),
+    ]
+
+
+def read_ram() -> dict[str, float] | None:
+    """System RAM in MiB: {used, total}."""
+    try:
+        s = MemStatus()
+        s.length = ctypes.sizeof(s)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
+        mib = 1024 * 1024
+        return {
+            "used": round((s.total_phys - s.avail_phys) / mib),
+            "total": round(s.total_phys / mib),
+        }
+    except (OSError, AttributeError):
+        return None
 
 
 def net_bytes() -> tuple[int, int] | None:
@@ -197,6 +229,7 @@ def sampler() -> None:
         except (OSError, subprocess.SubprocessError) as exc:
             logger.debug("network sample failed, measuring again: %s", exc)
             prev_net = None  # the next speed must not span the failed sample
+        live.set("ram", read_ram())
         live.set("gpu", read_gpu())
         time.sleep(1)
 

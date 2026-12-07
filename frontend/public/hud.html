@@ -700,8 +700,8 @@ const {x0,wl,rh,y0}=WG;
 if(!cmp&&wl>200*u){
   tx('CORE DIAGNOSTICS // BREATH '+(B.rate/PI).toFixed(2)+' Hz',x0,y0-16*u,14*u,C);
   const rowsL=[
-    ['CPU LOAD %',ser(H.cl,100),'#7fdcff',cpuL.toFixed(0)+'%'],
-    ...(NOG?[]:[['GPU LOAD %',ser(H.gl,100),'#2b9bff',gq?gq.load.toFixed(0)+'%':'--'],
+    ['CPU LOAD %',ser(H.cl,100),'#2b9bff',cpuL.toFixed(0)+'%'],
+    ...(NOG?[]:[['GPU LOAD %',ser(H.gl,100),'#ff9a3d',gq?gq.load.toFixed(0)+'%':'--'],
     ['GPU POWER W',ser(H.pw,575),'#ff9a3d',gq?gq.power.toFixed(0)+' W':'--'],
     ['GPU TEMP C',ser(H.gt,100),'#ff9a3d',gq?gq.temp.toFixed(0)+' C':'--']]),
     ['LINK LATENCY',ser(H.lat,Math.max(50,...H.lat)),'#8fe6b8',lat+' ms'],
@@ -713,7 +713,7 @@ if(!cmp&&wl>200*u){
 const {x1,wr}=WG;
 if(!cmp&&wr>200*u){
   tx('FAN SPEEDS // LIVE',x1,y0-16*u,14*u,C);const fa=(hw&&hw.fans)||[],FNR=[];fa.forEach(f=>{if(/^(CPU|Pump|System)/i.test(f.name)||f.rpm>0)FNR.push({n:f.name.toUpperCase(),v:f.rpm,m:4000,s:' RPM'})});if(hw&&hw.gpu&&hw.gpu.fan!=null)FNR.splice(Math.min(2,FNR.length),0,{n:'GPU FAN',v:hw.gpu.fan,m:100,s:' %'});if(hw&&hw.fans===null)tx('LIBREHARDWAREMONITOR OFFLINE',x1+wr,y0-16*u,11*u,'#ff9a3d','right');
-  for(let k=0;k<6;k++){const y=y0+k*rh,col=k%2?'#ff9a3d':'#2b9bff';
+  for(let k=0;k<6;k++){const y=y0+k*rh,col=(FNR[k]&&/GPU/.test(FNR[k].n))?'#ff9a3d':'#2b9bff';
     const fr=FNR[k];if(!fr)continue;tx(fr.n,x1,y+12*u,11*u,dim);tx(Math.round(fr.v)+fr.s,x1+wr,y+12*u,12*u,col,'right');
     g.fillStyle=col;g.globalAlpha=0.1;g.fillRect(x1,y+20*u,wr,10*u);g.globalAlpha=0.55;g.fillRect(x1,y+20*u,wr*Math.min(1,fr.v/fr.m),10*u);g.globalAlpha=1}}
 
@@ -746,7 +746,7 @@ for(let sd=0;sd<2;sd++)for(let k=0;k<4;k++){const r0=RS*(1.45+k*0.12);g.lineWidt
 g.setLineDash([]);
 
 /* GPU / VRAM / CPU dials (bottom) */
-(NOG?[['CPU',cpuL/100,'#ffd24a']]:[['GPU',gq?gq.load/100:0,'#ff9a3d'],['VRAM',gq?gq.mem_used/gq.mem_total:0,'#ff4d4d'],['CPU',cpuL/100,'#ffd24a']]).forEach((o,k,ar)=>{
+(NOG?[['CPU',cpuL/100,'#2b9bff']]:[['GPU',gq?gq.load/100:0,'#ff9a3d'],['VRAM',gq?gq.mem_used/gq.mem_total:0,'#ff9a3d'],['CPU',cpuL/100,'#2b9bff']]).forEach((o,k,ar)=>{
   const p=P(RS*1.64,PI/2+(k-(ar.length-1)/2)*0.3);g.shadowColor=o[2];g.shadowBlur=8*u;g.strokeStyle=o[2];g.lineWidth=5*u;
   g.globalAlpha=0.25;g.beginPath();g.arc(p[0],p[1],15*u,0,PI*2);g.stroke();
   g.globalAlpha=1;g.beginPath();g.arc(p[0],p[1],15*u,-PI/2,-PI/2+PI*2*cl(o[1]));g.stroke();
@@ -849,16 +849,17 @@ tx('customized by Chris',cx,ty+59*u,9*u,'rgba(180,230,255,.6)','center');}
   tx((window.CMP?'ORCHESTRATOR  //  ':'AGENT  ORCHESTRATOR  //  ENGINE  LM STUDIO  //  ')+((hw.model_gb!=null)?hw.model_gb.toFixed(1)+' GB':'N/A'),ix,top+120*u,13*u,dim);
   const gr=Math.min(iw/7.5,70*u),gy=top+290*u;
   if(hwOk&&gp){
-    if(!NOG){gauge(ix+iw*0.5,gy,gr,gp.load/100,'GPU LOAD',gp.load.toFixed(0)+'%',C);
-    gauge(ix+iw*0.83,gy,gr,gp.temp/100,'GPU TEMP',gp.temp.toFixed(0)+'\u00B0C',tcol(gp.temp,'#8fe6d4'))}
-    gauge(ix+iw*(NOG?0.5:0.17),gy,gr,hw.cpu_load/100,'CPU LOAD',hw.cpu_load.toFixed(0)+'%',tcol(hw.cpu_load,'#7fdcff'));
-    const vy=top+395*u;if(!NOG){tx('VRAM',ix,vy,13*u,dim);tx((gp.mem_used/1024).toFixed(1)+' / '+(gp.mem_total/1024).toFixed(1)+' GB',ix+iw,vy,13*u,C,'right');
+    if(!NOG){gauge(ix+iw*0.5,gy,gr,gp.load/100,'GPU LOAD',gp.load.toFixed(0)+'%','#ff9a3d');
+    gauge(ix+iw*0.83,gy,gr,gp.temp/100,'GPU TEMP',gp.temp.toFixed(0)+'\u00B0C','#ff9a3d')}
+    gauge(ix+iw*(NOG?0.5:0.17),gy,gr,hw.cpu_load/100,'CPU LOAD',hw.cpu_load.toFixed(0)+'%','#2b9bff');
+    const ramY=top+395*u,vy=ramY+44*u,ramQ=hw.ram;if(!NOG){tx('RAM  DDR5-6800',ix,ramY,13*u,dim);tx(ramQ?(ramQ.used/1024).toFixed(1)+' / '+(ramQ.total/1024).toFixed(1)+' GB':'N/A',ix+iw,ramY,13*u,'#2b9bff','right');bar(ix,ramY+8*u,iw,10*u,ramQ?ramQ.used/ramQ.total:0,'#2b9bff');
+    tx('VRAM  GDDR7-28000',ix,vy,13*u,dim);tx((gp.mem_used/1024).toFixed(1)+' / '+(gp.mem_total/1024).toFixed(1)+' GB',ix+iw,vy,13*u,'#ff9a3d','right');
     bar(ix,vy+8*u,iw,10*u,gp.mem_used/gp.mem_total,'#ff9a3d');
-    tx('GPU POWER',ix,vy+44*u,13*u,dim);tx(gp.power.toFixed(0)+' W',ix+iw,vy+44*u,13*u,C,'right');bar(ix,vy+52*u,iw,10*u,gp.power/575,'#2b9bff');
-    tx('GPU FAN',ix,vy+88*u,13*u,dim);tx((hw.gpu&&hw.gpu.fan!=null)?hw.gpu.fan.toFixed(0)+'%':'N/A',ix+iw,vy+88*u,13*u,'#8aa','right');bar(ix,vy+96*u,iw,10*u,(hw.gpu&&hw.gpu.fan!=null)?hw.gpu.fan/100:0,'#8fe6d4');}
+    tx('GPU POWER',ix,vy+44*u,13*u,dim);tx(gp.power.toFixed(0)+' W',ix+iw,vy+44*u,13*u,'#ff9a3d','right');bar(ix,vy+52*u,iw,10*u,gp.power/575,'#ff9a3d');
+    tx('GPU FAN',ix,vy+88*u,13*u,dim);tx((hw.gpu&&hw.gpu.fan!=null)?hw.gpu.fan.toFixed(0)+'%':'N/A',ix+iw,vy+88*u,13*u,'#ff9a3d','right');bar(ix,vy+96*u,iw,10*u,(hw.gpu&&hw.gpu.fan!=null)?hw.gpu.fan/100:0,'#ff9a3d');}
     const sy=NOG?gy+gr+50*u:vy+112*u,sh=(top+h1-sy-20*u)/(NOG?2.4:4.4);
-    if(!NOG)spark(H.gl,ix,sy+sh*1.1,iw,sh,C,100,'GPU LOAD %',gp.load.toFixed(0));
-    spark(H.cl,ix,sy,iw,sh,'#7fdcff',100,'CPU LOAD %',hw.cpu_load.toFixed(0));
+    if(!NOG)spark(H.gl,ix,sy+sh*1.1,iw,sh,'#ff9a3d',100,'GPU LOAD %',gp.load.toFixed(0));
+    spark(H.cl,ix,sy,iw,sh,'#2b9bff',100,'CPU LOAD %',hw.cpu_load.toFixed(0));
     if(!NOG)spark(H.pw,ix,sy+sh*2.2,iw,sh,'#ff9a3d',575,'GPU POWER W',gp.power.toFixed(0));
     {const ny0=sy+sh*(NOG?1.2:3.3),nh=sh,nt=hw.net||{down_pct:0,up_pct:0,down_mbps:0,up_mbps:0,link_mbps:250};
     const mx2=Math.max(5,...H.nd,...H.nu)*1.25;
