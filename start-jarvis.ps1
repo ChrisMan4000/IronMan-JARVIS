@@ -149,7 +149,7 @@ Stop-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue; S
 # one tab "Jarvis Services" runs the helper (8765), the HUD web server (5173), the wake word (8766, if set up) and the backup watcher (if present); see tools\services.ps1
 Start-Process wt -WindowStyle Minimized -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Services`" --suppressApplicationTitle powershell -NoExit -ExecutionPolicy Bypass -File `"$root\tools\services.ps1`""
 Start-Sleep -Seconds 2
-Start-Process wt -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Server $JarvisServerPort`" --suppressApplicationTitle powershell -NoExit -Command `"uv run --no-sync jarvis serve --engine $JarvisEngine --model '$model' --port $JarvisServerPort --agent orchestrator`""
+Start-Process wt -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Server $JarvisServerPort`" --suppressApplicationTitle powershell -NoExit -ExecutionPolicy Bypass -File `"$root\tools\serve-tab.ps1`" -Model $model -Engine $JarvisEngine -Port $JarvisServerPort"
 # --- Step 4: wait for the HUD web server (started by the Services tab) and open the browser RIGHT AWAY.
 # The browser used to come after the server wait, so on a slow first start (speech models are downloaded)
 # it could be 15 minutes late or never show. The HUD's own boot screen waits for the server.
@@ -168,6 +168,18 @@ if (-not $opened) { try { Start-Process $pages[0]; Start-Sleep -Seconds 5; Start
 # always noted, so a missing browser can be looked up in logs\scripts.log afterwards
 Write-JarvisLog "browser: path=$(if ($browser) { $browser } else { '(registry gave none)' }) opened=$opened"
 if (-not $opened) { Write-Host "Could not open the browser. Open http://localhost:5173/hud.html yourself." -ForegroundColor Yellow }
+
+# --- Step 4a (2026-12-07): the speech model is missing = the server tab is downloading it with a progress bar. Bring that tab to the front
+# (the browser just took the focus), so nobody thinks the server froze. Costs nothing when the model is already there.
+try {
+  $cfgText = Get-Content (Join-Path $JarvisConfigDir 'config.toml') -Raw -ErrorAction Stop
+  if ($cfgText -match '(?ms)^\[speech\]\s*$.*?^model\s*=\s*"([A-Za-z0-9._-]+)"' -and -not (Test-Path (Join-Path $JarvisConfigDir "whisper\$($Matches[1])\model.bin"))) {
+    Import-JarvisWindowApi
+    Start-Sleep -Seconds 2
+    $hSrv = [JarvisWin.User32]::FindWindow('CASCADIA_HOSTING_WINDOW_CLASS', "Jarvis Server $JarvisServerPort")
+    if ($hSrv -ne [IntPtr]::Zero) { [void][JarvisWin.User32]::ShowWindow($hSrv, 9) }   # 9 = restore and show
+  }
+} catch { Write-JarvisLog "speech model check failed: $($_.Exception.Message)" }
 
 # --- Step 4b: the Jarvis server. The HUD is already on screen; the first start after an install can take many minutes.
 if (-not (Wait-For "http://127.0.0.1:$JarvisServerPort/health" "Jarvis" 900)) {

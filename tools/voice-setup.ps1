@@ -138,7 +138,10 @@ try {
     uv pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*" "av>=15,<17"
     if ($LASTEXITCODE -ne 0) { Write-Host "  The NVIDIA libraries could not be installed. The tests below show what still works." -ForegroundColor Yellow; Write-JarvisLog "voice: NVIDIA libraries install failed (code $LASTEXITCODE)" }
   }
-  Write-VoiceStep "Voice: downloading and testing speech recognition (Whisper $Whisper)"
+  # 2026-12-07: download first, NOT captured, so the progress bar is visible (Invoke-ProjectPython hides all output; the Surface test looked frozen)
+  Write-VoiceStep "Voice: downloading speech recognition (Whisper $Whisper), watch the bar"
+  & uv run --no-sync python (Join-Path $PSScriptRoot 'whisper_fetch.py') $Whisper
+  Write-VoiceStep "Voice: testing speech recognition (Whisper $Whisper)"
   $res = Invoke-ProjectPython $pyWhisper @($Whisper, $device, $compute)
   if (($res -notmatch 'WHISPER_OK') -and $device -eq 'cuda') {
     Write-Host "  Speech recognition on the graphics card did not work. Trying the processor (slower)." -ForegroundColor Yellow

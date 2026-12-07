@@ -41,6 +41,10 @@ Source: "..\tools\jarvis-common.ps1"; Flags: dontcopy
 Source: "..\tools\voice-rec.ps1"; Flags: dontcopy
 Source: "..\tools\model-search.ps1"; Flags: dontcopy
 
+[Run]
+; 2026-12-07: "Start Jarvis now" checkbox on the last page (it was missing). It runs the desktop icon the setup script made.
+Filename: "{userdesktop}\Jarvis.lnk"; Description: "Start Jarvis now"; Flags: postinstall shellexec nowait skipifsilent; Check: SetupWorked
+
 [UninstallDelete]
 ; the setup script creates the Python environment, node_modules, caches and logs inside the folder: remove all of it
 Type: filesandordirs; Name: "{app}"
@@ -1294,14 +1298,15 @@ begin
   WizardForm.ProgressGauge.Min := 0;
   WizardForm.ProgressGauge.Max := 10;
   WizardForm.ProgressGauge.Position := 0;
-  WizardForm.StatusLabel.Caption := 'Starting the setup script...';
+  WizardForm.StatusLabel.Caption := 'Starting the setup script... A black window shows the download progress. Do not close it.';
   Code := 0;
   for Run := 1 to 3 do
   begin
     DeleteFile(StatusPath);
     { the command runs the script, then writes its exit code as an EXIT line (single quotes inside, no $ expansion by Inno) }
-    Params := '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$PID | Set-Content -LiteralPath ''' + StatusPath + '.pid''; & ''' + ExpandConstant('{app}\install-jarvis.ps1') + ''' -FromWizard -StatusFile ''' + StatusPath + '''' + Opts + '; Add-Content -LiteralPath ''' + StatusPath + ''' (''EXIT|'' + $LASTEXITCODE)"';
-    if not Exec(PsExe, Params, ExpandConstant('{app}'), SW_HIDE, ewNoWait, Rc) then
+    Params := '-NoProfile -ExecutionPolicy Bypass -WindowStyle Normal -Command "$PID | Set-Content -LiteralPath ''' + StatusPath + '.pid''; & ''' + ExpandConstant('{app}\install-jarvis.ps1') + ''' -FromWizard -StatusFile ''' + StatusPath + '''' + Opts + '; Add-Content -LiteralPath ''' + StatusPath + ''' (''EXIT|'' + $LASTEXITCODE)"';
+    { 2026-12-07: the setup window is SHOWN (it was hidden): it prints the real download bars, so nobody thinks the setup froze }
+    if not Exec(PsExe, Params, ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, Rc) then
     begin
       Code := -1;
       Break;
@@ -1326,6 +1331,12 @@ begin
   end;
   SetupCode := Code;
   WizardForm.ProgressGauge.Position := 10;
+end;
+
+{ the "Start Jarvis now" checkbox only shows when the setup script finished well and the desktop icon exists }
+function SetupWorked: Boolean;
+begin
+  Result := (SetupCode = 0) and FileExists(ExpandConstant('{userdesktop}\Jarvis.lnk'));
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
