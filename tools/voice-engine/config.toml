@@ -1,0 +1,70 @@
+# Live voice engine settings (Qwen3-TTS + faster-whisper). Save, then restart Jarvis.
+
+stop_words = ["thanks", "thank you", "thanks jarvis", "thank you jarvis", "danke", "danke jarvis", "stop", "stopp"]   # whole sentence = stop talking, no answer
+
+[llm]
+url = "http://localhost:1234/v1"      # LM Studio
+model = ""                            # empty = first model LM Studio has loaded (your Gemma 4)
+temperature = 0.7
+no_think = true                       # ask LM Studio to skip Gemma thinking (faster voice). false if LLM errors
+max_tokens = 1500                     # thinking models use tokens before the answer
+system_prompt = "You are J.A.R.V.I.S., a calm, witty British AI assistant. Answer in the user's language (German or English). Keep spoken answers short: 1-3 sentences unless asked for more. No markdown, no lists, no emojis."
+
+[stt]
+model = "large-v3"                    # faster-whisper: large-v3, medium, small
+device = "cuda"
+compute_type = "float16"
+language = ""                         # empty = auto (German + English)
+
+[vad]
+threshold = 0.5                       # speech probability while JARVIS is quiet
+barge_in_threshold = 0.7              # stricter while JARVIS speaks (less self-echo)
+barge_in_min_ms = 200                 # this much speech while JARVIS talks = interrupt
+end_silence_ms = 600                  # pause that ends your sentence
+min_utterance_ms = 250
+echo_ratio = 2.0                      # mic must be this many times louder than JARVIS' own echo. 0 = off (headset)
+
+[audio]
+input_device = ""                     # empty = Windows default. Run: start.ps1 -ListDevices
+output_device = ""                    # empty = Windows default via WASAPI (48 kHz). Or a number from -ListDevices
+
+[aec]
+enabled = true                        # WebRTC echo cancellation (needs: uv pip install livekit). CPU only, 0 VRAM
+delay_ms = 150                        # speaker -> mic delay guess (Sonos/HDMI is slow); AEC fine-tunes itself
+noise_suppression = true
+
+[tts]
+engine = "fast"                       # fast = Qwen3-TTS streaming (faster-qwen3-tts), qwen = official package (slow), sapi = Windows voice
+chunk_size = 8                        # fast: audio steps per chunk (smaller = earlier first sound)
+device = "cuda:0"
+start_voice = "jarvis"
+base_model = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"        # faster, a bit worse: Qwen/Qwen3-TTS-12Hz-0.6B-Base
+design_model = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+custom_model = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"  # faster: Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
+
+# kind = design : Synthetic voice made from a text description (VoiceDesign, once -> cached clip -> Base)
+# kind = clone  : Personal voice from your own recording (Base). Only voices you have permission for.
+# kind = custom : Character voice built into CustomVoice
+[voices.jarvis]
+kind = "design"
+instruct = "Middle-aged British man, calm, dry and precise, deep warm baritone, polished butler-like diction, moderate pace."
+ref_text = "Good evening, sir. All systems are online and I am ready when you are."
+aliases = ["standard", "default", "jarvis", "normal"]
+
+[voices.mine]
+kind = "clone"
+ref_audio = "voices/my_voice.wav"     # 10-20 s, one clean speaker
+ref_text = ""                         # what is said in the clip (empty = rougher clone)
+aliases = ["my voice", "meine stimme", "mine"]
+
+[voices.ryan]
+kind = "custom"
+speaker = "Ryan"
+instruct = ""
+aliases = ["ryan", "character", "charakter"]
+
+[voices.british]
+kind = "design"
+instruct = "Young British woman, crisp Received Pronunciation, friendly, clear and quick."
+ref_text = "Hello there. I have checked everything and it all looks perfectly fine."
+aliases = ["british", "britische", "british voice"]

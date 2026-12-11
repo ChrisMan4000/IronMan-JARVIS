@@ -6,7 +6,7 @@
 ; Works with Inno Setup 6 (no callbacks used). Colors in the code are BGR: $FFD319 = HUD cyan #19d3ff, $3D9AFF = HUD orange #ff9a3d.
 [Setup]
 AppName=IronMan J.A.R.V.I.S.
-AppVersion=1.54
+AppVersion=1.55
 AppPublisher=ChrisMan4000
 AppPublisherURL=https://github.com/ChrisMan4000/IronMan-JARVIS
 ; Windows Settings > Apps searches the plain text of this name. "J.A.R.V.I.S." with dots does NOT
@@ -101,7 +101,8 @@ var
   WsEngineEdit: TNewEdit;
   ClipBtn, RagDocsBtn, RagIndexBtn: TNewButton;
   TadoNewBtn, TadoSkipBtn: TNewButton;
-  HueCheck, TadoCheck, SonosCheck, WakeCheck, RagCheck, VoiceCheck: TNewCheckBox;
+  HueCheck, TadoCheck, SonosCheck, WakeCheck, RagCheck, VoiceCheck, LiveVoiceCheck: TNewCheckBox;
+  LiveVoiceLbl: TControl;
   HueIpEdit, SonosIpEdit, KeyEdit, CityEdit, RagDocsEdit, RagIndexEdit: TNewEdit;
   RbExist, RbT1, RbT2, RbT3, RbSkip, VoiceRbKokoro, VoiceRbChatterbox: TNewRadioButton;
   ModelCombo, WhisperCombo, CbCombo: TNewComboBox;
@@ -661,6 +662,10 @@ begin
   ClipBtn.OnClick := @ClipBrowseClick;
   ClipEdit.Width := ClipBtn.Left - ClipEdit.Left - ScaleX(8);
   Y := Y + ScaleY(30);
+  { optional live voice engine (tools\voice-engine): only shown when an NVIDIA card was found, default off }
+  LiveVoiceCheck := AddCheck(TtsPage, Y, 'Live voice (NVIDIA graphics card): streaming voice you can talk over, about 16 GB download. Switch to it in the HUD settings.');
+  LiveVoiceLbl := TtsPage.Surface.Controls[TtsPage.Surface.ControlCount - 1];
+  LiveVoiceCheck.Visible := False; LiveVoiceLbl.Visible := False;
 
   { wake word }
   WakePage := NewPage(TtsPage.ID, 'Wake word (optional)', 'Say "Hey Jarvis" to start talking.');
@@ -1060,6 +1065,8 @@ begin
   if not HasNvidia then SetRadioText(VoiceRbChatterbox, K2Text + '   (not possible: no NVIDIA card found)');
   VoiceRbChatterbox.Checked := (Pos('chatterbox', RecTts) = 1) and HasNvidia;
   VoiceRbKokoro.Checked := not VoiceRbChatterbox.Checked;
+  LiveVoiceCheck.Visible := HasNvidia; LiveVoiceLbl.Visible := HasNvidia;
+  if not HasNvidia then LiveVoiceCheck.Checked := False;
   ModelRadioClick(nil);
 end;
 
@@ -1193,6 +1200,7 @@ begin
     S := S + NewLine;
   end
   else S := S + Space + 'Voice: Kokoro' + NewLine;
+  if LiveVoiceCheck.Checked and LiveVoiceCheck.Visible then S := S + Space + 'Live voice (Qwen3-TTS, about 16 GB, can take long)' + NewLine;
   if RagCheck.Checked then S := S + Space + 'Document search (Big RAG)' + NewLine + Space + Space + 'documents: ' + Trim(RagDocsEdit.Text) + NewLine + Space + Space + 'index: ' + Trim(RagIndexEdit.Text) + NewLine;
   if WsEngineName() <> '' then S := S + Space + 'Web search: ' + WsEngineName() + NewLine;
   if Trim(CityEdit.Text) <> '' then S := S + Space + 'City (weather): ' + Trim(CityEdit.Text) + NewLine;
@@ -1254,6 +1262,7 @@ begin
   if TadoCheck.Checked then Opts := Opts + ' -WantTado';
   if SonosCheck.Checked then Opts := Opts + ' -WantSonos -SonosIp ''' + Trim(SonosIpEdit.Text) + '''';
   if WakeCheck.Checked then Opts := Opts + ' -WantWake';
+  if LiveVoiceCheck.Checked and LiveVoiceCheck.Visible then Opts := Opts + ' -WantLiveVoice';
   if RagCheck.Checked then Opts := Opts + ' -WantRag -RagDocsDir ''' + PsQuote(Trim(RagDocsEdit.Text)) + ''' -RagIndexDir ''' + PsQuote(Trim(RagIndexEdit.Text)) + '''';
   if DysonCheck.Checked then Opts := Opts + ' -WantDyson -DysonEmail ''' + PsQuote(Trim(DysonEmailEdit.Text)) + '''';
   if OxxifyCheck.Checked then Opts := Opts + ' -WantOxxify -OxxifyIp ''' + Trim(OxxifyIpEdit.Text) + '''';

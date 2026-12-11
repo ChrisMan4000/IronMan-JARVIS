@@ -146,3 +146,7 @@ tools/npu/models/
 
 # HUD home city of this PC (written by tools/set-home-city.ps1)
 frontend/public/hud-home.js
+
+# optional live voice engine: its own venv and the voice cache it makes
+tools/voice-engine/.venv/
+tools/voice-engine/voices/_*

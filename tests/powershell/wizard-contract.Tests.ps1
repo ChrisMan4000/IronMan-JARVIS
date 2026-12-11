@@ -51,6 +51,10 @@ Describe 'wizard <-> install-jarvis.ps1' {
   It 'passes only model tiers that exist' {
     foreach ($m in [regex]::Matches($iss, '-ModelTier (\d)')) { @($JarvisModelTiers | Where-Object { "$($_.Tier)" -eq $m.Groups[1].Value }).Count | Should Be 1 }
   }
+  It 'passes only -Want switches that install-jarvis.ps1 declares' {
+    $ps = [System.IO.File]::ReadAllText((Join-Path $root 'install-jarvis.ps1'))
+    foreach ($m in [regex]::Matches($iss, "' (-Want\w+)")) { $ps.Contains('[switch]$' + $m.Groups[1].Value.Substring(1)) | Should Be $true }
+  }
   It 'reads the status lines install-jarvis.ps1 writes (STEP and EXIT)' { $iss.Contains("Pos('STEP ', L) = 1") -and $iss.Contains("Pos('EXIT|', L) = 1") | Should Be $true }
   It 'removes the same user settings as jarvis-common.ps1 lists' { foreach ($n in $JarvisUserEnvVars) { $iss.Contains("'$n'") | Should Be $true } }
   It 'uses the uninstall helper that exists' { Test-Path (Join-Path $root 'tools\remove-windows-parts.ps1') | Should Be $true; $iss.Contains('remove-windows-parts.ps1') | Should Be $true }

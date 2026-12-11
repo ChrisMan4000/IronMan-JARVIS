@@ -22,11 +22,11 @@ $script:JarvisModelTiers = @(
 
 # Everything Jarvis runs: listening ports and the command lines of its programs (stop-jarvis.ps1, services.ps1, the fan watcher).
 $script:JarvisServerPort = 8000                              # Jarvis server (own terminal tab, started by start-jarvis.ps1)
-$script:JarvisHelperPorts = 5173, 8765, 8766, 8443           # HUD web server, helper, wake word, LAN gateway (run by tools\services.ps1)
+$script:JarvisHelperPorts = 5173, 8765, 8766, 8443, 8767     # HUD web server, helper, wake word, LAN gateway, live voice (run by tools\services.ps1)
 $script:JarvisServicePorts = @($JarvisServerPort) + $JarvisHelperPorts
 $script:JarvisLmStudioPort = 1234
 # command lines of the programs tools\services.ps1 starts, and of the supervisor and the server themselves
-$script:JarvisHelperProcessPattern = 'backup-watch\.ps1|hwstats\.py|wake_service\.py|gateway\.py'
+$script:JarvisHelperProcessPattern = 'backup-watch\.ps1|hwstats\.py|wake_service\.py|gateway\.py|jarvis_voice\.hud_server'
 $script:JarvisProcessPattern = 'services\.ps1|jarvis serve|' + $JarvisHelperProcessPattern
 # Windows user variables the installer can set (the uninstallers remove them, start-jarvis.ps1 reads them again).
 $script:JarvisUserEnvVars = 'HUE_BRIDGE_IP', 'SONOS_IP', 'FIRECRAWL_API_KEY', 'OPENJARVIS_WEB_SEARCH_ENGINE', 'SERPLY_API_KEY', 'JARVIS_DOC_ROOT',

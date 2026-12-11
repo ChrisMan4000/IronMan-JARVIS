@@ -19,6 +19,8 @@ $services += @{ Name = 'helper-8765'; File = 'uv'; Arguments = 'run --no-sync py
 $wakePy = "$root\tools\npu\.venv\Scripts\python.exe"
 if (Test-WakeWordReady "$root\tools\npu") { $services += @{ Name = 'wake-8766'; File = $wakePy; Arguments = 'wake_service.py'; Folder = "$root\tools\npu" } }
 $services += @{ Name = 'vite-5173'; File = 'cmd.exe'; Arguments = '/c npm run dev'; Folder = "$root\frontend" }
+$voicePy = "$root\tools\voice-engine\.venv\Scripts\python.exe"
+if (Test-Path $voicePy) { $services += @{ Name = 'voice-8767'; File = $voicePy; Arguments = '-m jarvis_voice.hud_server'; Folder = "$root\tools\voice-engine" } }   # optional live voice (NVIDIA), only after tools\voice-engine\install.ps1
 if (Test-Path (Join-Path $JarvisConfigDir 'gateway\auth.json')) { $services += @{ Name = 'gateway-8443'; File = 'uv'; Arguments = 'run --no-sync python tools\gateway.py'; Folder = $root } }   # optional LAN/phone gateway, only after a password was set
 $services = @($services | ForEach-Object { $_.Process = $null; [pscustomobject]$_ })
 

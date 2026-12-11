@@ -1,0 +1,163 @@
+/* J.A.R.V.I.S. HUD <-> optional live voice engine (tools\voice-engine, ws://127.0.0.1:8767, NVIDIA only).
+   When VOICE ENGINE is ON in settings, the engine is the HUD's ears and mouth: it hears you (echo
+   cancelled, you can talk over Jarvis), the HUD brain answers as before (shortcuts, tools, chat log),
+   and the engine speaks the answer. OFF or engine offline = the old voice, unchanged. The ENGINE switch only shows once the engine has
+   answered on this PC (remembered in localStorage), so PCs without it never see it. */
+(function () {
+  'use strict';
+  const S = window.HUDS = window.HUDS || {};
+  const DEF = { qv: true, qv_voice: 'jarvis', qv_style: 'neutral', qv_style_text: '', qv_temp: 0.9, qv_speed: 'BAL', qv_sens: 'MED', qv_stop: 'thanks, thank you, danke, stop, stopp' };
+  for (const k in DEF) if (S[k] === undefined) S[k] = DEF[k];
+  const URL_WS = 'ws://127.0.0.1:8767/ws';
+  let ws = null, online = false, voices = [], styles = [], vstat = '', sid = 0, waits = {}, busy = false, queue = [], lvlM = 0, lvlO = 0, wasOn = false;
+  const origListen = window.listen, origSpeak = window.speak;
+  const seen = () => { try { return !!localStorage.getItem('jvQvSeen') } catch (e) { return false } };
+  const active = () => S.qv && online;
+  const tx = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)) };
+
+  /* ---- settings sent to the engine ---- */
+  const CH = { FAST: 4, BAL: 8, QUALITY: 12 }, SENS = { LOW: [400, 3], MED: [250, 2], HIGH: [150, 1.5] };
+  function engineSettings(withVoice) {
+    const s = SENS[S.qv_sens] || SENS.MED;
+    const o = { style: S.qv_style, style_text: S.qv_style_text, temperature: S.qv_temp, chunk: CH[S.qv_speed] || 8,
+      barge_ms: s[0], echo: s[1], stop_words: S.qv_stop, volume: S.vol ?? 100 };
+    if (withVoice) o.voice = S.qv_voice;
+    return o;
+  }
+  let lastSent = '', sentVoice = '';
+  function pushSettings(withVoice) { if (S.qv_voice !== sentVoice) withVoice = true; if (withVoice) sentVoice = S.qv_voice; const o = engineSettings(withVoice); const j = JSON.stringify(o); if (!withVoice && j === lastSent) return; lastSent = j; tx({ type: 'settings', settings: o }) }
+  setInterval(() => { if (online) pushSettings(false); status() }, 1000);   // also picks up the saved settings once the server sent them   // e.g. VOICE VOLUME changed in the panel
+
+  /* ---- connection ---- */
+  function connect() {
+    try { ws = new WebSocket(URL_WS) } catch (e) { setTimeout(connect, 3000); return }
+    ws.onopen = () => { online = true; try { localStorage.setItem('jvQvSeen', '1') } catch (e) { } status() };
+    ws.onclose = () => { online = false; ws = null; status(); for (const k in waits) { waits[k](true); delete waits[k] } setTimeout(connect, 3000) };
+    ws.onerror = () => { };
+    ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data) } catch (e) { return } on_(m) };
+  }
+  function on_(m) {
+    if (m.type === 'lvl') { lvlM = m.mic; lvlO = m.out; return }
+    if (m.type === 'hello') { if (m.voices && m.voices.length) voices = m.voices; styles = m.styles || styles; fillVoices(); lastSent = ''; sentVoice = ''; pushSettings(true); if (S.qv && on) tx({ type: 'on' }); status(); return }
+    if (m.type === 'voice') { vstat = m.ok === false ? 'VOICE ERROR: ' + m.msg : m.ok ? '' : 'LOADING VOICE...'; status(); return }
+    if (!active()) return;
+    if (m.type === 'said') { const w = waits[m.id]; if (w) { delete waits[m.id]; w(m.interrupted) } return }
+    if (m.type === 'state') { if (!on) return; if (m.state === 'speaking') state = 'speaking'; else if (m.state === 'thinking' && !busy) state = 'thinking'; else if (m.state === 'listening' && !busy) state = 'listening'; return }
+    if (m.type === 'stopword') { if (typeof add === 'function') add('sys', '(stopped)'); return }
+    if (m.type === 'heard') { if (!on) return; window.jvAskLang = String(m.lang || '').toLowerCase() || null; window.jvAskT = Date.now(); queue.push(m.text); pump(); return }
+  }
+  async function pump() {
+    if (busy) return; busy = true;
+    try { while (queue.length && on) { const t = queue.shift(); await runText(t) } }   // runText = the HUD's normal path: shortcuts, tools, chat log, then speak()
+    finally { busy = false; if (on && active()) { state = 'listening' } }
+  }
+  /* the brain animation reads analysers: fake ones fed by the engine's levels */
+  const fake = get => ({ frequencyBinCount: 128, fftSize: 256,
+    getByteFrequencyData(a) { const v = Math.min(1, get() * 9); for (let i = 0; i < a.length; i++) a[i] = Math.min(255, 255 * v * (1 - i / a.length) * (0.75 + 0.5 * Math.random())) },
+    getFloatTimeDomainData(a) { const v = Math.min(1, get() * 6); for (let i = 0; i < a.length; i++) a[i] = v * Math.sin(i * 0.3 + performance.now() / 40) * (0.6 + 0.4 * Math.random()) },
+    getByteTimeDomainData(a) { const v = Math.min(1, get() * 6); for (let i = 0; i < a.length; i++) a[i] = 128 + 127 * v * Math.sin(i * 0.3 + performance.now() / 40) } });
+  const fMic = fake(() => lvlM), fOut = fake(() => lvlO);
+
+  /* ---- overrides: listen + speak ---- */
+  window.listen = async function () {
+    if (!active()) return origListen.apply(this, arguments);
+    micAn = fMic; outAn = fOut; state = 'listening'; tx({ type: 'on' });
+  };
+  window.speak = async function (t) {
+    if (!active()) return origSpeak.apply(this, arguments);
+    if (!on) return;
+    let x = (typeof spokenTemp === 'function' ? spokenTemp(t) : t).replace(/\[([^\]]*)\]\(\s*[^)\s]*\)/g, '$1').replace(/(?:https?:\/\/|www\.)\S+/gi, '')
+      .replace(/[*#`_>~]/g, '').replace(/\s+/g, ' ').replace(/(\d+\s?%\s*confidence)\s*,/gi, '$1').replace(/\s*\bSources?:.*$/i, '').trim();
+    if (!x) return;
+    const lang = window.jvSpeakLang ? window.jvSpeakLang(x) : 'en', id = ++sid;
+    outAn = fOut; interrupted = false;
+    playing = { stop() { tx({ type: 'stop' }) } };
+    const done = new Promise(r => { waits[id] = r; setTimeout(() => { if (waits[id]) { delete waits[id]; r(false) } }, 180000) });
+    tx({ type: 'say', id, text: x, lang });
+    const intr = await done; playing = null;
+    if (intr) { interrupted = true; add('sys', '(interrupted)') }
+  };
+  setInterval(() => { if (wasOn && !on && online) tx({ type: 'off' }); wasOn = on }, 200);   // ring / F6 turned the voice off
+
+  /* ---- settings panel: VOICE ENGINE box ---- */
+  const css = '#jvQv select,#jvQv input[type=text]{background:#061520;color:rgb(60,190,235);border:1px solid rgba(60,190,235,.35);font:inherit;font-size:11px;padding:3px 5px;width:100%;box-sizing:border-box}#jvQvSt{font-size:10px;letter-spacing:1px;margin:-2px 0 6px 162px}#jvQvSt.ok{color:#8fe6b8}#jvQvSt.bad{color:#ff9a3d}';
+  function save() {
+    try { localStorage.setItem('jvHudS', JSON.stringify(S)) } catch (e) { }
+    fetch('/v1/speech/hud-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S) }).catch(() => { });
+  }
+  function fillVoices() {
+    const sel = document.getElementById('jvQvVoice'); if (!sel) return;
+    const grp = { design: 'DESIGNED', custom: 'CHARACTERS (QWEN)', clone: 'YOUR CLIPS (CLONED)' };
+    sel.innerHTML = '';
+    for (const k of ['design', 'custom', 'clone']) {
+      const vs = voices.filter(v => v.kind === k); if (!vs.length) continue;
+      const og = document.createElement('optgroup'); og.label = grp[k];
+      vs.forEach(v => { const o = document.createElement('option'); o.value = v.id; o.textContent = v.label + ' \u00b7 ' + v.desc; og.appendChild(o) });
+      sel.appendChild(og);
+    }
+    sel.value = S.qv_voice;
+    const st = document.getElementById('jvQvStyle');
+    if (st && styles.length) { st.innerHTML = styles.map(s => '<option value="' + s + '">' + s.toUpperCase() + '</option>').join(''); st.value = S.qv_style }
+  }
+  function status() {
+    const e = document.getElementById('jvQvSt'); if (!e) return;
+    const has = online || seen(), useQ = S.qv && has;   // no engine on this PC = old voice section only
+    const er = document.getElementById('jvQvEngRow'); if (er) er.style.display = has ? '' : 'none';
+    const msg = !useQ ? '' : !online ? 'ENGINE STARTING / OFFLINE · Chatterbox speaks meanwhile' : vstat;
+    e.className = online && !vstat ? 'ok' : 'bad'; e.textContent = msg; e.style.display = msg ? '' : 'none';
+    const q = document.getElementById('jvQv'), c = document.getElementById('jvCbGrp');
+    if (q) q.style.display = useQ ? '' : 'none'; if (c) c.style.display = useQ ? 'none' : '';
+    const vk = (voices.find(v => v.id === S.qv_voice) || {}).kind, styleOk = vk !== 'clone';   // clones copy a recording: no style control
+    const sr = document.getElementById('jvQvStyleRow'), sn = document.getElementById('jvQvStyleNo'), ss = document.getElementById('jvQvStyle');
+    if (sr) sr.style.opacity = styleOk ? '' : '.35'; if (ss) ss.disabled = !styleOk; if (sn) sn.style.display = styleOk ? 'none' : '';
+    const cu = document.getElementById('jvQvCustom'); if (cu) cu.style.display = styleOk && S.qv_style === 'custom' ? '' : 'none';
+  }
+
+  function build() {
+    /* one VOICE section: ENGINE picker on top, shared volume, then only the chosen engine's rows */
+    const scr = document.querySelector('#jvSet .scr'); if (!scr || document.getElementById('jvQv')) return !!scr;
+    const main = document.getElementById('jvMain'); if (!main) return false;
+    const vsec = main.closest('.jvsec');
+    const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+    const row = (l, c, v) => '<div class="jvrow"><label>' + l + '</label>' + c + '<span class="val">' + (v || '') + '</span></div>';
+    const hint = t => '<div class="jvhint">' + t + '</div>';
+    const seg = (k, o, lab) => '<div class="jvseg" data-k="' + k + '">' + o.map((x, i) => '<button data-v="' + x + '">' + (lab ? lab[i] : x) + '</button>').join('') + '</div>';
+    const volRow = (vsec.querySelector('[data-k="vol"]') || { closest() { return null } }).closest('.jvrow');
+    const cbg = document.createElement('div'); cbg.id = 'jvCbGrp';
+    [...vsec.children].filter(c => c.tagName !== 'H2' && c !== volRow).forEach(c => cbg.appendChild(c));
+    const top = document.createElement('div'); top.id = 'jvQvEngRow';
+    top.innerHTML = row('ENGINE', seg('qv', ['true', 'false'], ['QWEN LIVE', 'CHATTERBOX'])) + '<div id="jvQvSt"></div>';
+    const sec = document.createElement('div'); sec.id = 'jvQv';
+    sec.innerHTML = row('VOICE', '<select data-k="qv_voice" id="jvQvVoice"><option value="jarvis">JARVIS</option></select>') +
+      '<div id="jvQvStyleRow">' + row('STYLE', '<select data-k="qv_style" id="jvQvStyle"><option value="neutral">NEUTRAL</option></select>') + '</div><div class="jvhint" id="jvQvStyleNo">Clip voices keep the style of their recording</div>' +
+      '<div id="jvQvCustom">' + row('OWN STYLE', '<input type="text" id="jvQvText" placeholder="e.g. sports commentator">') + '</div>' +
+      row('EXPRESSIVENESS', '<input type="range" data-k="qv_temp" data-f="d" min="30" max="130" id="jvQvTemp">') + hint('0.9 = natural · new voice or style loads once (10-30 s)') +
+      '<div class="jvrow" id="jvQvMoreB" style="cursor:pointer"><label>MORE</label><span></span><span class="val">&#9656;</span></div>' +
+      '<div id="jvQvMore" style="display:none">' +
+      row('START SPEED', seg('qv_speed', ['FAST', 'BAL', 'QUALITY'])) + row('INTERRUPT', seg('qv_sens', ['LOW', 'MED', 'HIGH'])) + hint('How easily your voice cuts him off') +
+      row('STOP WORDS', '<input type="text" id="jvQvStop">') + '</div>';
+    vsec.appendChild(top); if (volRow) vsec.appendChild(volRow); vsec.append(sec, cbg);
+    const set = (k, v, voice) => { S[k] = v; save(); status(); pushSettings(!!voice); sync() };
+    const mb = document.getElementById('jvQvMoreB'), mo = document.getElementById('jvQvMore');
+    mb.onclick = () => { const o = mo.style.display === 'none'; mo.style.display = o ? '' : 'none'; mb.querySelector('.val').innerHTML = o ? '&#9662;' : '&#9656;' };
+    document.getElementById('jvQvVoice').onchange = e => set('qv_voice', e.target.value, true);
+    document.getElementById('jvQvStyle').onchange = e => set('qv_style', e.target.value);
+    const tt = document.getElementById('jvQvText'); tt.value = S.qv_style_text; tt.onchange = () => set('qv_style_text', tt.value.trim());
+    const sw = document.getElementById('jvQvStop'); sw.value = S.qv_stop; sw.onchange = () => set('qv_stop', sw.value);
+    const r = document.getElementById('jvQvTemp'); r.oninput = () => { r.nextElementSibling.textContent = (r.value / 100).toFixed(2) }; r.onchange = () => set('qv_temp', r.value / 100);
+    vsec.querySelectorAll('#jvQv .jvseg, [data-k="qv"]').forEach(s => s.querySelectorAll('button').forEach(b => b.onclick = () => {
+      if (s.dataset.k !== 'qv') return set(s.dataset.k, b.dataset.v);
+      set('qv', b.dataset.v === 'true');
+      const fl = document.getElementById('jvFly'); if (S.qv && fl && !fl.classList.contains('hide')) document.getElementById('jvCb').click();
+      if (on) { if (S.qv && online) { micAn = fMic; tx({ type: 'on' }); state = 'listening' } else { tx({ type: 'off' }) } }
+    }));
+    function sync() {
+      r.value = Math.round(S.qv_temp * 100); r.nextElementSibling.textContent = (+S.qv_temp).toFixed(2);
+      vsec.querySelectorAll('.jvseg[data-k^="qv"]').forEach(s => s.querySelectorAll('button').forEach(b => b.classList.toggle('on', String(S[s.dataset.k]) === b.dataset.v)));
+    }
+    sync(); fillVoices(); status();
+    return true;
+  }
+  (function tryBuild(n) { if (!build() && n < 50) setTimeout(() => tryBuild(n + 1), 200) })(0);
+  connect();
+})();

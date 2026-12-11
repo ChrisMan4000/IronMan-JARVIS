@@ -25,6 +25,7 @@ param(
 [string]$WebSearchEngine = '',# firecrawl|tavily|duckduckgo|youcom|serply (empty = no web search)
 [switch]$WantDyson, [string]$DysonEmail = '',
 [switch]$WantOxxify, [string]$OxxifyIp = '',
+[switch]$WantLiveVoice,       # optional live voice engine (tools\voice-engine, NVIDIA only, about 16 GB download)
 [switch]$WantOpenDevice, [string]$OpenName = '', [string]$OpenAddr = '', [string]$OpenWhat = '',
 [string]$StatusFile = ''      # the wizard reads progress lines from this file
 )
@@ -773,12 +774,37 @@ if ($WantOpenDevice -and $OpenName) {
   Write-Host "  Other device saved: $OpenName ($OpenAddr) - $OpenWhat" -ForegroundColor Green
   Write-Host "  Jarvis knows its name and address now. Do the pairing in its own app (Matter, Home Assistant or your MQTT broker)." -ForegroundColor Yellow
 }
+# ---------- optional live voice (Qwen3-TTS streaming + faster-whisper + echo cancel; NVIDIA only) ----------
+$liveDir = Join-Path $Repo 'tools\voice-engine'
+$livePy = Join-Path $liveDir '.venv\Scripts\python.exe'
+$useLive = $false
+if (Test-Path (Join-Path $liveDir 'install.ps1')) {
+  if ($FromWizard) { $useLive = [bool]$WantLiveVoice }
+  elseif ((Find-NvidiaSmi) -and -not (Test-Path $livePy)) { $useLive = Get-Consent "Install the live voice (streaming voice you can talk over; NVIDIA graphics card, about 16 GB download, see tools\voice-engine\README.md)?" }
+}
+if ($useLive -and (Test-Path $livePy)) { Write-Host "  Live voice already installed, skipped." -ForegroundColor Green }
+elseif ($useLive -and -not (Find-NvidiaSmi)) {
+  Write-Host "  Live voice skipped: it needs an NVIDIA graphics card." -ForegroundColor Yellow
+  Write-JarvisLog 'live voice chosen but no NVIDIA graphics card found'
+} elseif ($useLive) {
+  Write-InstallStep 10 "Live voice: installing (about 16 GB, this can take a long time, please wait)"
+  try {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $liveDir 'install.ps1')
+    $liveRc = $LASTEXITCODE
+  } catch { $liveRc = 1; Write-JarvisLog "live voice install threw: $($_.Exception.Message)" }
+  if ($liveRc -eq 0 -and (Test-Path $livePy)) { Write-Host "  Live voice installed. In the HUD settings: VOICE > ENGINE > QWEN LIVE (its voice models download on first start)." -ForegroundColor Green }
+  else {
+    Write-Host "  Live voice did not install completely (code $liveRc). Jarvis works without it; to retry run: powershell -ExecutionPolicy Bypass -File tools\voice-engine\install.ps1" -ForegroundColor Yellow
+    Write-JarvisLog "live voice install failed with code $liveRc"
+  }
+}
 # ---------- final checks ----------
 Write-Host ""; Write-Host "Checks:" -ForegroundColor Cyan
 Write-CheckResult -Name "lms (LM Studio command)" -Ok ([bool](Get-LmsCommand)) -Hint "open LM Studio once, then run: lms bootstrap"
 Write-CheckResult -Name "nvidia-smi" -Ok ([bool](Find-NvidiaSmi)) -Hint "no NVIDIA GPU: the GPU gauges will not work, the rest does"
 Write-CheckResult -Name "settings file" -Ok (Test-Path $cfgFile) -Hint "rerun this script"
 Write-CheckResult -Name "wake word" -Ok (Test-WakeWordReady $NpuDir) -Hint "optional"
+Write-CheckResult -Name "live voice" -Ok (Test-Path $livePy) -Hint "optional, NVIDIA only: tools\voice-engine\install.ps1"
 Write-CheckResult -Name "language model" -Ok ([bool]$chosen -or $modelPending) -Hint "choose one in step 6 (run this script again) or load one in LM Studio"
 if ($modelPending -and -not $chosen) { Write-Host "  (the language model is still downloading in the background: see LM Studio)" -ForegroundColor Cyan }
 Write-Host ""
