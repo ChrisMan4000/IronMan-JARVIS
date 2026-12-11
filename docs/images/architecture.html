@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>J.A.R.V.I.S. · Architecture</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Geist',system-ui,sans-serif;background:#0b0f14;color:#e6f4fa;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:3rem 2rem}
+.frame{max-width:1200px;width:100%}
+.eyebrow{font-family:'Geist Mono',monospace;font-size:.66rem;letter-spacing:.18em;text-transform:uppercase;color:#7fb6cc;margin-bottom:.5rem}
+h1{font-family:'Instrument Serif',serif;font-size:2rem;font-weight:400;margin-bottom:1.5rem}
+svg{width:100%;min-width:900px;display:block}
+</style>
+</head>
+<body>
+<div class="frame">
+<p class="eyebrow">Architecture · HUD v1.55</p>
+<h1>J.A.R.V.I.S. on your PC</h1>
+<svg viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="jv-title jv-desc">
+<title id="jv-title">J.A.R.V.I.S. architecture</title>
+<desc id="jv-desc">The HUD talks to the Vite dev server, which proxies to the OpenJarvis server. The server chats with LM Studio or an AI provider, calls the speech stack and the smart-home devices and reads their state back. Jarvis Services feed the HUD with stats and wake word, the gateway lets a phone reach Vite over HTTPS, and the optional Live voice engine talks to the HUD over a WebSocket on port 8767.</desc>
+<defs>
+<pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.9" fill="rgba(230,244,250,0.10)"/></pattern>
+<marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#7fb6cc"/></marker>
+<marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eba05f"/></marker>
+<marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#3cbeeb"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#0b0f14"/>
+<rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/>
+<rect x="740" y="72" width="208" height="388" rx="8" fill="rgba(230,244,250,0.02)" stroke="rgba(230,244,250,0.12)" stroke-width="0.8"/>
+<rect x="803.0" y="76" width="82" height="12" rx="2" fill="#0b0f14"/>
+<text x="844.0" y="85" fill="#5f8ea3" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">NVIDIA GPU</text>
+<rect x="272" y="212" width="436" height="108" rx="8" fill="rgba(230,244,250,0.02)" stroke="rgba(230,244,250,0.12)" stroke-width="0.8"/>
+<rect x="442.0" y="216" width="96" height="12" rx="2" fill="#0b0f14"/>
+<text x="490.0" y="225" fill="#5f8ea3" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">SERVER STACK</text>
+<path d="M 236,272 H 288" fill="none" stroke="#3cbeeb" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<rect x="245.6" y="253" width="32.8" height="12" rx="2" fill="#0b0f14"/>
+<text x="262.0" y="262" fill="#3cbeeb" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HTTP</text>
+<path d="M 464,272 H 516" fill="none" stroke="#3cbeeb" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<rect x="476.7" y="253" width="26.6" height="12" rx="2" fill="#0b0f14"/>
+<text x="490.0" y="262" fill="#3cbeeb" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">/V1</text>
+<path d="M 692,258 H 708 Q 716,258 716,250 V 140 Q 716,132 724,132 H 756" fill="none" stroke="#eba05f" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+<rect x="701.6" y="191" width="32.8" height="12" rx="2" fill="#0b0f14"/>
+<text x="718" y="200" fill="#eba05f" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CHAT</text>
+<path d="M 692,286 H 756" fill="none" stroke="#7fb6cc" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="710.5" y="269" width="39.0" height="12" rx="2" fill="#0b0f14"/>
+<text x="730" y="278" fill="#7fb6cc" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">VOICE</text>
+<path d="M 604.0,240 V 164" fill="none" stroke="#7fb6cc" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+<rect x="593.8" y="196.0" width="20.4" height="12" rx="2" fill="#0b0f14"/>
+<text x="604.0" y="205.0" fill="#7fb6cc" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">OR</text>
+<path d="M 576,304 V 380" fill="none" stroke="#7fb6cc" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="544.1" y="336.0" width="63.800000000000004" height="12" rx="2" fill="#0b0f14"/>
+<text x="576" y="345.0" fill="#7fb6cc" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TOOL CALL</text>
+<path d="M 652,380 V 304" fill="none" stroke="#7fb6cc" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+<rect x="620.1" y="336.0" width="63.800000000000004" height="12" rx="2" fill="#0b0f14"/>
+<text x="652" y="345.0" fill="#7fb6cc" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">READ BACK</text>
+<path d="M 148.0,164 V 240" fill="none" stroke="#3cbeeb" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<rect x="106.8" y="196.0" width="82.4" height="12" rx="2" fill="#0b0f14"/>
+<text x="148.0" y="205.0" fill="#3cbeeb" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">STATS · WAKE</text>
+<path d="M 376.0,380 V 304" fill="none" stroke="#3cbeeb" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<rect x="356.5" y="336.0" width="39.0" height="12" rx="2" fill="#0b0f14"/>
+<text x="376.0" y="345.0" fill="#3cbeeb" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HTTPS</text>
+<path d="M 148.0,304 V 464 Q 148.0,472 156.0,472 H 836.0 Q 844.0,472 844.0,464 V 444" fill="none" stroke="#3cbeeb" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<rect x="236.1" y="466" width="63.800000000000004" height="12" rx="2" fill="#0b0f14"/>
+<text x="268.0" y="475" fill="#3cbeeb" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">WEBSOCKET</text>
+<rect x="60" y="100" width="176" height="64" rx="6" fill="#0b0f14"/>
+<rect x="60" y="100" width="176" height="64" rx="6" fill="rgba(60,190,235,0.04)" stroke="#5f8ea3" stroke-width="1"/>
+<rect x="68" y="108" width="26" height="12" rx="2" fill="transparent" stroke="rgba(95,142,163,0.6)" stroke-width="0.8"/>
+<text x="81.0" y="117" fill="#7fb6cc" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SVC</text>
+<text x="148.0" y="137" fill="#e6f4fa" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Jarvis Services</text>
+<text x="148.0" y="153" fill="#7fb6cc" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">8765 · 8766</text>
+<rect x="516" y="100" width="176" height="64" rx="6" fill="#0b0f14"/>
+<rect x="516" y="100" width="176" height="64" rx="6" fill="rgba(230,244,250,0.03)" stroke="rgba(230,244,250,0.25)" stroke-width="1" stroke-dasharray="5,4"/>
+<rect x="524" y="108" width="26" height="12" rx="2" fill="transparent" stroke="rgba(230,244,250,0.25)" stroke-width="0.8"/>
+<text x="537.0" y="117" fill="#7fb6cc" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+<text x="604.0" y="137" fill="#e6f4fa" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">AI provider</text>
+<text x="604.0" y="153" fill="#7fb6cc" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">your API key · internet</text>
+<rect x="756" y="100" width="176" height="64" rx="6" fill="#0b0f14"/>
+<rect x="756" y="100" width="176" height="64" rx="6" fill="#131a22" stroke="#e6f4fa" stroke-width="1"/>
+<rect x="764" y="108" width="26" height="12" rx="2" fill="transparent" stroke="rgba(230,244,250,0.45)" stroke-width="0.8"/>
+<text x="777.0" y="117" fill="#e6f4fa" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LLM</text>
+<text x="844.0" y="137" fill="#e6f4fa" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">LM Studio</text>
+<text x="844.0" y="153" fill="#7fb6cc" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">1234 · your model</text>
+<rect x="60" y="240" width="176" height="64" rx="6" fill="#0b0f14"/>
+<rect x="60" y="240" width="176" height="64" rx="6" fill="rgba(60,190,235,0.10)" stroke="#3cbeeb" stroke-width="1"/>
+<rect x="68" y="248" width="20" height="12" rx="2" fill="transparent" stroke="rgba(60,190,235,0.55)" stroke-width="0.8"/>
+<text x="78.0" y="257" fill="#3cbeeb" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+<text x="148.0" y="277" fill="#e6f4fa" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">HUD</text>
+<text x="148.0" y="293" fill="#7fb6cc" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">hud.html · browser</text>
+<rect x="288" y="240" width="176" height="64" rx="6" fill="#0b0f14"/>
+<rect x="288" y="240" width="176" height="64" rx="6" fill="rgba(230,244,250,0.03)" stroke="rgba(230,244,250,0.25)" stroke-width="1"/>
+<rect x="296" y="248" width="26" height="12" rx="2" fill="transparent" stroke="rgba(230,244,250,0.25)" stroke-width="0.8"/>
+<text x="309.0" y="257" fill="#7fb6cc" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">WEB</text>
+<text x="376.0" y="277" fill="#e6f4fa" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Vite dev server</text>
+<text x="376.0" y="293" fill="#7fb6cc" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">5173 · 127.0.0.1</text>
+<rect x="516" y="240" width="176" height="64" rx="6" fill="#0b0f14"/>
+<rect x="516" y="240" width="176" height="64" rx="6" fill="rgba(235,160,95,0.10)" stroke="#eba05f" stroke-width="1"/>
+<rect x="524" y="248" width="26" height="12" rx="2" fill="transparent" stroke="rgba(235,160,95,0.55)" stroke-width="0.8"/>
+<text x="537.0" y="257" fill="#eba05f" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+<text x="604.0" y="277" fill="#e6f4fa" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">OpenJarvis Server</text>
+<text x="604.0" y="293" fill="#7fb6cc" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">8000 · 127.0.0.1</text>
+<rect x="756" y="240" width="176" height="64" rx="6" fill="#0b0f14"/>
+<rect x="756" y="240" width="176" height="64" rx="6" fill="#131a22" stroke="#e6f4fa" stroke-width="1"/>
+<rect x="764" y="248" width="26" height="12" rx="2" fill="transparent" stroke="rgba(230,244,250,0.45)" stroke-width="0.8"/>
+<text x="777.0" y="257" fill="#e6f4fa" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">VOX</text>
+<text x="844.0" y="277" fill="#e6f4fa" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Speech</text>
+<text x="844.0" y="293" fill="#7fb6cc" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Whisper · Chatterbox</text>
+<rect x="288" y="380" width="176" height="64" rx="6" fill="#0b0f14"/>
+<rect x="288" y="380" width="176" height="64" rx="6" fill="rgba(230,244,250,0.03)" stroke="rgba(230,244,250,0.25)" stroke-width="1"/>
+<rect x="296" y="388" width="26" height="12" rx="2" fill="transparent" stroke="rgba(230,244,250,0.25)" stroke-width="0.8"/>
+<text x="309.0" y="397" fill="#7fb6cc" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LAN</text>
+<text x="376.0" y="417" fill="#e6f4fa" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Gateway</text>
+<text x="376.0" y="433" fill="#7fb6cc" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">8443 · phone / LAN</text>
+<rect x="516" y="380" width="176" height="64" rx="6" fill="#0b0f14"/>
+<rect x="516" y="380" width="176" height="64" rx="6" fill="rgba(60,190,235,0.04)" stroke="#5f8ea3" stroke-width="1"/>
+<rect x="524" y="388" width="26" height="12" rx="2" fill="transparent" stroke="rgba(95,142,163,0.6)" stroke-width="0.8"/>
+<text x="537.0" y="397" fill="#7fb6cc" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">IOT</text>
+<text x="604.0" y="417" fill="#e6f4fa" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Home devices</text>
+<text x="604.0" y="433" fill="#7fb6cc" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Hue · Sonos · Tado</text>
+<rect x="756" y="380" width="176" height="64" rx="6" fill="#0b0f14"/>
+<rect x="756" y="380" width="176" height="64" rx="6" fill="#131a22" stroke="#e6f4fa" stroke-width="1" stroke-dasharray="5,4"/>
+<rect x="764" y="388" width="32" height="12" rx="2" fill="transparent" stroke="rgba(230,244,250,0.45)" stroke-width="0.8"/>
+<text x="780.0" y="397" fill="#e6f4fa" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LIVE</text>
+<text x="844.0" y="417" fill="#e6f4fa" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Live voice</text>
+<text x="844.0" y="433" fill="#7fb6cc" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">8767 · Qwen · barge-in</text>
+<line x1="40" y1="520" x2="960" y2="520" stroke="rgba(230,244,250,0.12)" stroke-width="0.8"/>
+<text x="40" y="536" fill="#7fb6cc" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+<rect x="40" y="550" width="14" height="10" rx="2" fill="rgba(235,160,95,0.10)" stroke="#eba05f" stroke-width="1"/>
+<text x="60" y="558" fill="#7fb6cc" font-size="8.5" font-family="'Geist', sans-serif">Focal · the hub</text>
+<rect x="192" y="550" width="14" height="10" rx="2" fill="#131a22" stroke="#e6f4fa" stroke-width="1"/>
+<text x="212" y="558" fill="#7fb6cc" font-size="8.5" font-family="'Geist', sans-serif">Model · voice (GPU)</text>
+<rect x="344" y="550" width="14" height="10" rx="2" fill="rgba(230,244,250,0.03)" stroke="rgba(230,244,250,0.25)" stroke-width="1"/>
+<text x="364" y="558" fill="#7fb6cc" font-size="8.5" font-family="'Geist', sans-serif">Web / gateway</text>
+<rect x="496" y="550" width="14" height="10" rx="2" fill="rgba(60,190,235,0.04)" stroke="#5f8ea3" stroke-width="1"/>
+<text x="516" y="558" fill="#7fb6cc" font-size="8.5" font-family="'Geist', sans-serif">Services · devices</text>
+<rect x="648" y="550" width="14" height="10" rx="2" fill="rgba(60,190,235,0.10)" stroke="#3cbeeb" stroke-width="1"/>
+<text x="668" y="558" fill="#7fb6cc" font-size="8.5" font-family="'Geist', sans-serif">HUD page</text>
+<rect x="800" y="550" width="14" height="10" rx="2" fill="none" stroke="#7fb6cc" stroke-width="1" stroke-dasharray="3,2"/>
+<text x="820" y="558" fill="#7fb6cc" font-size="8.5" font-family="'Geist', sans-serif">Optional (dashed)</text>
+<line x1="40" y1="576" x2="68" y2="576" stroke="#3cbeeb" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<text x="76" y="579" fill="#7fb6cc" font-size="8.5" font-family="'Geist', sans-serif">Browser request</text>
+<line x1="268" y1="576" x2="296" y2="576" stroke="#eba05f" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+<text x="304" y="579" fill="#7fb6cc" font-size="8.5" font-family="'Geist', sans-serif">Primary flow</text>
+<line x1="496" y1="576" x2="524" y2="576" stroke="#7fb6cc" stroke-width="1.2" marker-end="url(#arrow)"/>
+<text x="532" y="579" fill="#7fb6cc" font-size="8.5" font-family="'Geist', sans-serif">Server call</text>
+<line x1="724" y1="576" x2="752" y2="576" stroke="#7fb6cc" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+<text x="760" y="579" fill="#7fb6cc" font-size="8.5" font-family="'Geist', sans-serif">Read-back / fallback</text>
+</svg>
+</div>
+</body>
+</html>

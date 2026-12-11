@@ -50,7 +50,7 @@ On top of [OpenJarvis's own features](https://openjarvis.stanford.edu/#features)
 ## 🗺️ How it fits together
 
 <p align="center">
-  <img src="docs/images/architecture.png" alt="Architecture diagram: the HUD talks to the Vite dev server, which proxies to the OpenJarvis server; the server calls either LM Studio on your PC or, if you chose an API key, an AI provider over the internet, plus the speech stack and your smart-home devices, and reads their state back." width="100%">
+  <img src="docs/images/architecture.png" alt="Architecture diagram: the HUD talks to the Vite dev server, which proxies to the OpenJarvis server; the server calls either LM Studio on your PC or, if you chose an API key, an AI provider over the internet, plus the speech stack and your smart-home devices, and reads their state back. Jarvis Services feed the HUD, the gateway lets a phone in over HTTPS, and the optional Live voice engine talks to the HUD over a WebSocket on port 8767." width="100%">
 </p>
 
 The HUD is just a page served by Vite; everything it asks for goes through the OpenJarvis server on `127.0.0.1:8000`. That server picks the tools, calls your model - in LM Studio on your PC, or at the AI provider whose key you entered in the installer - and reads every smart-home change back, so it cannot just claim it worked. The gateway is optional and only there to reach the HUD from your phone.
