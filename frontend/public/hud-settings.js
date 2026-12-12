@@ -111,7 +111,16 @@
 .jvhint{font-size:9px;opacity:.45;margin:-3px 0 6px 162px}
 .jvft{display:flex;justify-content:space-between;align-items:center;padding:10px 14px 4px}.jvft small{font-size:9px;opacity:.45;transition:.3s}.jvft small.on{opacity:1;color:#8fe6b8}
 .jvbtn{padding:6px 14px;border:1px solid rgb(60,190,235);background:rgba(0,0,0,.3);color:rgb(60,190,235);font:inherit;font-size:10px;letter-spacing:.2em;cursor:pointer}
-#jvLink{position:fixed;height:1px;background:linear-gradient(90deg,#8fe6b8,rgb(60,190,235));z-index:58;display:none}
+#jvSh{position:fixed;z-index:59;width:380px;max-height:calc(100vh - 24px);overflow:auto;color:rgb(60,190,235);font:12px/1.4 Consolas,"Segoe UI Mono",monospace;letter-spacing:.06em;transition:opacity .25s,transform .25s;scrollbar-width:thin;scrollbar-color:rgba(60,190,235,.35) transparent}
+#jvSh.hide{opacity:0;transform:translateX(-16px);pointer-events:none}
+.jvshlink{position:fixed;height:1px;background:linear-gradient(90deg,#8fe6b8,rgb(60,190,235));z-index:58;display:none}
+.jvshc{position:relative;padding:10px 12px;margin-bottom:8px}
+.jvshh{display:flex;align-items:center;gap:10px}.jvshh .jvvn{flex:1}
+.jvshdot{width:8px;height:8px;border-radius:50%;flex:none}
+.jvshr{display:flex;gap:8px;align-items:center;margin:8px 0}.jvshr label{font-size:10px;opacity:.7}
+.jvshb{display:flex;gap:8px;margin:6px 0 2px}
+#jvSh input[type=text]{background:#061520;color:rgb(60,190,235);border:1px solid rgba(60,190,235,.35);font:inherit;font-size:11px;padding:4px 6px;flex:1;min-width:0;box-sizing:border-box}
+.jvhint2{font-size:9px;opacity:.55;margin-top:4px}.jvshmsg{color:#8fe6b8;opacity:.9}#jvLink{position:fixed;height:1px;background:linear-gradient(90deg,#8fe6b8,rgb(60,190,235));z-index:58;display:none}
 #jvTok{position:fixed;z-index:30;display:none;padding:3px 8px;border:1px solid rgba(60,190,235,.35);background:rgba(0,0,0,.55);color:rgb(60,190,235);font:10px Consolas,monospace;font-variant-numeric:tabular-nums;pointer-events:none}#jvTok b{color:#cfeefa;font-weight:normal}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   const seg = (k, opts, lab) => '<div class="jvseg" data-k="' + k + '">' + opts.map((o, i) => '<button data-v="' + o + '">' + (lab ? lab[i] : o) + '</button>').join('') + '</div>';
@@ -132,7 +141,7 @@
     row('MICROPHONE', '<select data-k="mic" id="jvMic"><option value="">System default</option></select>') + '</div>' +
     '<div class="jvsec"><h2>CHAT</h2>' + row('SHOW TOKENS', tg('tokens')) + hint('Token counter, lower right of the chat box') + row('SHOW CONFIDENCE', tg('conf')) + hint('"95% confidence" in each reply') +
     row('REPLY LANGUAGE', seg('reply_language', ['auto', 'en'], ['SAME AS ME', 'ALWAYS EN'])) + '</div>' +
-    '<div class="jvsec"><h2>SMART HOME</h2>' + row('TADO LOGIN', '<button class="jvbtn" id="jvTado">NEW CODE</button>') + '<div class="jvhint" id="jvTadoMsg">Opens Tado in a new tab: sign in, then approve within 5 minutes</div></div>' +
+    '<div class="jvsec"><h2>SMART HOME</h2><div id="jvShSlot"></div></div>' +
     '<div class="jvln"></div><div class="jvft"><small id="jvsSaved">SAVED \u00b7 KEPT AFTER RESTART</small><button class="jvbtn" id="jvReset">RESET</button></div></div>';
   const fly = document.createElement('div'); fly.id = 'jvFly'; fly.className = 'jvrug hide';
   fly.innerHTML = '<div class="jvph"><h1>CHATTERBOX</h1><small>VOICES</small></div><div class="jvln"></div><div class="jvsec"><div id="jvCbList"></div><div id="jvOwn"></div>' +
@@ -143,24 +152,103 @@
   const link = document.createElement('div'); link.id = 'jvLink';
   document.body.append(gear, pn, fly, link);
 
-  /* Tado login: new device code through the helper (/tadosetup) */
+  /* Smart Home fold-out: one card per device, data from the helper route /smarthome */
   (function () {
-    const btn = pn.querySelector('#jvTado'), msg = pn.querySelector('#jvTadoMsg');
-    const api = a => fetch((location.port === '8443' ? '/helper' : 'http://127.0.0.1:8765') + '/tadosetup?action=' + a).then(r => r.json());
-    const say = t => { msg.textContent = t };
+    const base = () => (location.port === '8443' ? '/helper' : 'http://127.0.0.1:8765');
+    const api = q => fetch(base() + '/smarthome?' + q).then(r => r.json());
+    const enc = encodeURIComponent;
+    const slot = pn.querySelector('#jvShSlot');
+    const btn = document.createElement('div'); btn.className = 'jvv jvrug'; btn.id = 'jvShBtn';
+    btn.innerHTML = '<span style="font-size:15px;opacity:.7">&#8962;</span><div><div class="jvvn">SMART HOME</div><div class="jvvd" id="jvShSub">Devices and setup</div></div><span id="jvShArr" style="font-size:15px;opacity:.7">&#9656;</span>';
+    slot.appendChild(btn);
+    const f2 = document.createElement('div'); f2.id = 'jvSh'; f2.className = 'jvrug hide';
+    f2.innerHTML = '<div class="jvph"><h1>SMART HOME</h1><small>DEVICES</small></div><div class="jvln"></div><div class="jvsec"><div id="jvShList"></div><h2 style="margin-top:12px">OTHER DEVICES</h2><div id="jvShOth"></div></div>';
+    const ln = document.createElement('div'); ln.id = 'jvLink2'; ln.className = 'jvshlink';
+    document.body.append(f2, ln);
+    const list = f2.querySelector('#jvShList'), oth = f2.querySelector('#jvShOth');
+    const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e };
+    const msgOf = card => card.querySelector('.jvshmsg');
+    const say = (card, t) => { msgOf(card).textContent = t };
+    const COL = { ok: '#8fe6b8', warn: 'rgb(235,160,95)', off: 'rgba(60,190,235,.45)' }, TXT = { ok: 'READY', warn: 'CHECK', off: 'NOT SET' };
+    function button(label, fn) { const b = el('button', 'jvbtn', label); b.onclick = fn; return b }
+
+    /* Tado login (same helper route as before) */
     let timer = 0;
-    const TXT = { logged_in: 'TADO: LOGGED IN', waiting: 'WAITING FOR YOUR APPROVAL...', failed: 'NOT APPROVED. CLICK NEW CODE TO TRY AGAIN', none: 'TADO: NOT SET UP' };
-    const poll = () => api('status').then(j => { say(TXT[j.state] || j.text); if (j.state !== 'waiting') clearInterval(timer) }).catch(() => { say('HELPER NOT REACHABLE'); clearInterval(timer) });
-    btn.onclick = () => {
-      const w = window.open('', '_blank'); clearInterval(timer); say('GETTING A NEW CODE...');
-      api('start').then(j => {
-        if (!j.ok || !/^https:\/\/[a-z.]*tado\.com\//.test(j.url)) { if (w) w.close(); say(j.text || 'NO LINK'); return }
+    function tadoLogin(card) {
+      const T = { logged_in: 'TADO: LOGGED IN', waiting: 'WAITING FOR YOUR APPROVAL...', failed: 'NOT APPROVED. TRY A NEW CODE', none: 'TADO: NOT SET UP' };
+      const tapi = a => fetch(base() + '/tadosetup?action=' + a).then(r => r.json());
+      const poll = () => tapi('status').then(j => { say(card, T[j.state] || j.text || ''); if (j.state !== 'waiting') { clearInterval(timer); timer = 0; refresh() } }).catch(() => { say(card, 'HELPER NOT REACHABLE'); clearInterval(timer); timer = 0 });
+      const w = window.open('', '_blank'); clearInterval(timer); say(card, 'GETTING A NEW CODE...');
+      tapi('start').then(j => {
+        if (!j.ok || !/^https:\/\/[a-z.]*tado\.com\//.test(j.url)) { if (w) w.close(); say(card, j.text || 'NO LINK'); return }
         if (w) { w.opener = null; w.location = j.url }
-        msg.textContent = ''; const a = document.createElement('a'); a.href = j.url; a.target = '_blank'; a.rel = 'noopener'; a.style.color = 'inherit'; a.textContent = 'OPEN TADO LOGIN PAGE'; msg.append(a);
+        const m = msgOf(card); m.textContent = ''; const a = el('a', '', 'OPEN TADO LOGIN PAGE'); a.href = j.url; a.target = '_blank'; a.rel = 'noopener'; a.style.color = 'inherit'; m.append(a);
         timer = setInterval(poll, 5000);
-      }).catch(() => { if (w) w.close(); say('HELPER NOT REACHABLE') });
-    };
-    gear.addEventListener('click', () => { if (!timer) api('status').then(j => say(TXT[j.state] || j.text)).catch(() => {}) });
+      }).catch(() => { if (w) w.close(); say(card, 'HELPER NOT REACHABLE') });
+    }
+
+    function build(d) {
+      const c = el('div', 'jvshc jvrug'), h = el('div', 'jvshh');
+      const dot = el('span', 'jvshdot'); dot.style.background = COL[d.state] || COL.off;
+      const nm = el('div', 'jvvn', d.label), bd = el('span', 'jvbadge', TXT[d.state] || ''); bd.style.color = COL[d.state] || COL.off;
+      h.append(dot, nm, bd); c.append(h, el('div', 'jvvd', d.detail || ''));
+      let inp = null;
+      if (d.ip !== undefined) {
+        const r = el('div', 'jvshr'); inp = el('input'); inp.type = 'text'; inp.value = d.ip || ''; inp.placeholder = 'IP address'; inp.maxLength = 45; inp.disabled = !d.editable; inp.spellcheck = false;
+        r.append(el('label', '', 'ADDRESS'), inp);
+        if (d.editable) r.append(button('SAVE', () => { say(c, '...'); api('action=set&device=' + enc(d.id) + '&ip=' + enc(inp.value.trim())).then(j => { say(c, j.text || ''); if (j.ok) setTimeout(refresh, 1200) }).catch(() => say(c, 'HELPER NOT REACHABLE')) }));
+        c.append(r);
+      }
+      const bs = el('div', 'jvshb');
+      if (d.test) bs.append(button('TEST', () => { say(c, 'TESTING...'); api('action=test&device=' + enc(d.id)).then(j => say(c, j.text || '')).catch(() => say(c, 'HELPER NOT REACHABLE')) }));
+      (d.actions || []).forEach(a => bs.append(button(a.label, () => {
+        if (a.id === 'tado_login') return tadoLogin(c);
+        say(c, '...'); api('action=run&device=' + enc(d.id) + '&do=' + enc(a.id)).then(j => { say(c, j.text || ''); setTimeout(refresh, 1500) }).catch(() => say(c, 'HELPER NOT REACHABLE'));
+      })));
+      if (bs.children.length) c.append(bs);
+      c.append(el('div', 'jvshmsg jvhint2', ''));
+      if (d.hint) c.append(el('div', 'jvhint2', d.hint));
+      return c;
+    }
+
+    function buildOthers(items) {
+      oth.textContent = '';
+      items.forEach(o => {
+        const r = el('div', 'jvshc jvrug'), h = el('div', 'jvshh');
+        h.append(el('div', 'jvvn', o.name), button('REMOVE', () => api('action=other_del&name=' + enc(o.name)).then(refresh)));
+        r.append(h, el('div', 'jvvd', [o.address, o.does].filter(Boolean).join(' · ') || 'No details')); oth.append(r);
+      });
+      const f = el('div', 'jvshc jvrug'), n = el('input'), a = el('input'), w = el('input');
+      n.placeholder = 'Name'; a.placeholder = 'Address (IP or host)'; w.placeholder = 'What it does'; [n, a, w].forEach(i => { i.type = 'text'; i.spellcheck = false; i.maxLength = 120; i.style.width = '100%'; i.style.marginBottom = '4px' });
+      f.append(el('div', 'jvvn', 'ADD A DEVICE'), n, a, w, button('ADD', () => { say(f, '...'); api('action=other_add&name=' + enc(n.value.trim()) + '&address=' + enc(a.value.trim()) + '&does=' + enc(w.value.trim())).then(j => { if (j.ok) refresh(); else say(f, j.text || '') }).catch(() => say(f, 'HELPER NOT REACHABLE')) }), el('div', 'jvshmsg jvhint2', ''),
+        el('div', 'jvhint2', 'Jarvis knows its name and address. Pair it in its own app (Matter, Home Assistant, MQTT).'));
+      oth.append(f);
+    }
+
+    function refresh() {
+      api('action=status').then(j => {
+        list.textContent = ''; (j.devices || []).forEach(d => list.append(build(d))); buildOthers(j.others || []);
+        const ok = (j.devices || []).filter(d => d.state === 'ok').length;
+        document.getElementById('jvShSub').textContent = ok + ' of ' + (j.devices || []).length + ' ready';
+        requestAnimationFrame(rugAll); place();
+      }).catch(() => { list.textContent = 'Helper not reachable (is Jarvis running?)' });
+    }
+
+    function place() {
+      if (f2.classList.contains('hide')) return;
+      const r = btn.getBoundingClientRect(), pr = pn.getBoundingClientRect();
+      f2.style.left = (pr.right + 24) + 'px'; f2.style.top = Math.max(12, Math.min(r.top - 60, innerHeight - f2.offsetHeight - 12)) + 'px';
+      ln.style.left = r.right + 'px'; ln.style.top = (r.top + r.height / 2) + 'px'; ln.style.width = (pr.right + 24 - r.right) + 'px';
+    }
+    function open(o) {
+      f2.classList.toggle('hide', !o); ln.style.display = o ? 'block' : 'none'; document.getElementById('jvShArr').innerHTML = o ? '&#9666;' : '&#9656;';
+      if (o) { const cb = document.getElementById('jvFly'); if (cb && !cb.classList.contains('hide')) document.getElementById('jvCb').click(); refresh(); place() }
+    }
+    window.jvShClose = () => open(false);
+    btn.onclick = () => open(f2.classList.contains('hide'));
+    pn.querySelector('.scr').addEventListener('scroll', place);
+    addEventListener('resize', place);
+    new MutationObserver(() => { if (pn.classList.contains('hide')) open(false) }).observe(pn, { attributes: true, attributeFilter: ['class'] });
   })();
 
   /* ---------- controls ---------- */
@@ -221,7 +309,7 @@
   function place() { const r = cbBtn.getBoundingClientRect(), pr = pn.getBoundingClientRect(); fly.style.left = (pr.right + 24) + 'px';
     fly.style.top = Math.max(12, Math.min(r.top - 60, innerHeight - fly.offsetHeight - 12)) + 'px';
     link.style.left = r.right + 'px'; link.style.top = (r.top + r.height / 2) + 'px'; link.style.width = (pr.right + 24 - r.right) + 'px' }
-  const flyOpen = o => { fly.classList.toggle('hide', !o); link.style.display = o ? 'block' : 'none'; document.getElementById('jvCbArr').innerHTML = o ? '&#9666;' : '&#9656;'; if (o) { place(); requestAnimationFrame(rugAll) } };
+  const flyOpen = o => { if (o && window.jvShClose) window.jvShClose(); fly.classList.toggle('hide', !o); link.style.display = o ? 'block' : 'none'; document.getElementById('jvCbArr').innerHTML = o ? '&#9666;' : '&#9656;'; if (o) { place(); requestAnimationFrame(rugAll) } };
   cbBtn.onclick = () => flyOpen(fly.classList.contains('hide'));
   pn.querySelector('.scr').onscroll = () => { if (!fly.classList.contains('hide')) place() };
   gear.onclick = () => { const open = pn.classList.contains('hide'); pn.classList.toggle('hide', !open); gear.classList.toggle('on', open);

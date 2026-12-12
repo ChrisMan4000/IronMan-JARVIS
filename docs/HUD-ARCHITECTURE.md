@@ -59,6 +59,8 @@ Voice (wake word or F6) → faster-whisper → text → HUD → Jarvis server `/
 |---|---|---|
 | v1.00 | 2026-11-06 | first numbered release of the HUD: version shown in tab and CORE STATUS; this document |
 | v1.43 | 2026-11-06 | the number after the dot now counts the iterations (git commits that changed the HUD files; 42 before this one); the private home world page has its own number |
+| v1.56 | 2026-12-12 | Settings: SMART HOME fold-out (one card per device with address, test and Tado login, plus your own devices); live voice: ADD VOICE > UPLOAD AUDIO makes a clone voice, voice list shows the English characters only |
+| v1.55 | 2026-12-11 | optional live voice engine (NVIDIA only, `tools/voice-engine`), ENGINE switch in the VOICE settings; the HUD remembers the last loaded model |
 | v1.54 | 2026-12-07 | HARDWARE box: new RAM bar (DDR5-6800) above the VRAM bar (GDDR7-28000); PC/CPU data is blue and GPU data is orange across the HUD; the helper reports system RAM |
 | v1.53 | 2026-12-05 | Tado: "new code" and "skip" buttons in the setup, Tado login in the HUD settings (SMART HOME) |
 | v1.52 | 2026-12-03 | installer rework: the AI can also run at a provider (engine `cloud`, `jarvis-engine.txt`), new wizard page order with a smart-home gate, new device pages, web search providers, uv error 448 repair. No change to the HUD page itself. |

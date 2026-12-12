@@ -22,6 +22,8 @@ from . import config
 from .chunker import Chunker
 from .engine import Engine, State
 
+HUD_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")   # only the HUD page may upload (same list as tools/helper_http.py)
+MAX_UPLOAD = 40_000_000
 HOME_VOICES = Path.home() / ".openjarvis" / "voices"
 REFS = config.ROOT / "voices" / "_refs.json"
 SPEAKERS = {   # Qwen3-TTS CustomVoice built-in speakers
@@ -143,8 +145,9 @@ class HudEngine(Engine):
 
 def main():
     import uvicorn
-    from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+    from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
     from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.responses import JSONResponse
 
     from contextlib import asynccontextmanager
 
@@ -237,6 +240,44 @@ def main():
         send({"type": "hello", "voices": voice_list(eng), "voice": tts.voice, "styles": list(STYLES) + ["custom"], "settings": st["settings"]})
         print("HUD voice engine READY on ws://127.0.0.1:8767/ws")
         await eng.run()
+
+    @app.post("/upload")
+    async def upload(request: Request, name: str = "voice"):
+        """HUD 'UPLOAD AUDIO': raw audio body -> ~/.openjarvis/voices/<name>.wav (mono, max 20 s) -> new clone voice."""
+        if request.headers.get("origin") not in HUD_ORIGINS:      # any other website could post here too
+            return JSONResponse({"ok": False, "msg": "refused: not from the HUD"}, status_code=403)
+        e = st["engine"]
+        if not e:
+            return {"ok": False, "msg": "engine not ready yet"}
+        body = bytearray()
+        async for part in request.stream():                        # stop early, do not load a huge file first
+            body += part
+            if len(body) > MAX_UPLOAD:
+                return {"ok": False, "msg": "file too big (max 40 MB)"}
+        import io
+        import soundfile as sf
+        try:
+            d, sr = sf.read(io.BytesIO(bytes(body)), dtype="float32")
+        except Exception:
+            return {"ok": False, "msg": "cannot read this file - use .wav, .mp3, .flac or .ogg"}
+        d = d if d.ndim == 1 else d.mean(axis=1)
+        d = d[: sr * 20]
+        if len(d) < sr * 3:
+            return {"ok": False, "msg": "clip too short - need 3+ s (best 10-20 s)"}
+        pk = float(np.abs(d).max())
+        if pk > 0:
+            d = d / pk * 0.9
+        stem = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(name).stem).strip("_")[:30] or "voice"
+        HOME_VOICES.mkdir(parents=True, exist_ok=True)
+        w, i = HOME_VOICES / (stem + ".wav"), 2
+        while w.exists():
+            w, i = HOME_VOICES / f"{stem}_{i}.wav", i + 1
+        sf.write(str(w), d, sr)
+        vid = "clip_" + w.stem
+        e.tts.voices[vid] = {"kind": "clone", "ref_audio": str(w), "ref_text": "", "label": w.stem.upper()[:22],
+                             "desc": "Clone of your clip " + w.name, "aliases": []}
+        send({"type": "voices", "voices": voice_list(e)})
+        return {"ok": True, "id": vid, "label": w.stem.upper()[:22], "file": w.name}
 
     @app.get("/status")
     async def status():

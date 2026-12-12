@@ -111,6 +111,7 @@ def test_unknown_action_and_bad_volume(speaker: FakeSpeaker) -> None:
 
 def test_speaker_ip_must_be_set_and_private(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SONOS_IP", raising=False)
+    monkeypatch.setattr(sc, "winreg", None)  # ignore the address saved on this PC
     with pytest.raises(sc.SonosError):
         sc.speaker_ip()
     monkeypatch.setenv("SONOS_IP", "8.8.8.8")
@@ -131,6 +132,7 @@ def test_tool_reply_and_log(speaker: FakeSpeaker, tmp_path) -> None:
 
 def test_tool_reports_errors_instead_of_raising(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SONOS_IP", raising=False)
+    monkeypatch.setattr(sc, "winreg", None)  # ignore the address saved on this PC
     res = sc.SonosControlTool().execute(action="status")
     assert not res.success and "SONOS_IP" in res.content
 

@@ -39,6 +39,7 @@
   function on_(m) {
     if (m.type === 'lvl') { lvlM = m.mic; lvlO = m.out; return }
     if (m.type === 'hello') { if (m.voices && m.voices.length) voices = m.voices; styles = m.styles || styles; fillVoices(); lastSent = ''; sentVoice = ''; pushSettings(true); if (S.qv && on) tx({ type: 'on' }); status(); return }
+    if (m.type === 'voices') { voices = m.voices || voices; fillVoices(); status(); return }
     if (m.type === 'voice') { vstat = m.ok === false ? 'VOICE ERROR: ' + m.msg : m.ok ? '' : 'LOADING VOICE...'; status(); return }
     if (!active()) return;
     if (m.type === 'said') { const w = waits[m.id]; if (w) { delete waits[m.id]; w(m.interrupted) } return }
@@ -90,9 +91,10 @@
     const grp = { design: 'DESIGNED', custom: 'CHARACTERS (QWEN)', clone: 'YOUR CLIPS (CLONED)' };
     sel.innerHTML = '';
     for (const k of ['design', 'custom', 'clone']) {
-      const vs = voices.filter(v => v.kind === k); if (!vs.length) continue;
+      const vs = voices.filter(v => v.kind === k && !/^qwen_(vivian|serena|uncle_fu|dylan|eric|ono_anna|sohee)$/.test(v.id));   // English only
+      if (!vs.length) continue;
       const og = document.createElement('optgroup'); og.label = grp[k];
-      vs.forEach(v => { const o = document.createElement('option'); o.value = v.id; o.textContent = v.label + ' \u00b7 ' + v.desc; og.appendChild(o) });
+      vs.forEach(v => { const o = document.createElement('option'); o.value = v.id; o.textContent = v.label.replace(/_/g, ' ') + (k === 'clone' || /^(designed voice|character)$/i.test(v.desc) ? '' : ' \u00b7 ' + v.desc); og.appendChild(o) });
       sel.appendChild(og);
     }
     sel.value = S.qv_voice;
@@ -130,6 +132,7 @@
     const sec = document.createElement('div'); sec.id = 'jvQv';
     sec.innerHTML = row('VOICE', '<select data-k="qv_voice" id="jvQvVoice"><option value="jarvis">JARVIS</option></select>') +
       '<div id="jvQvStyleRow">' + row('STYLE', '<select data-k="qv_style" id="jvQvStyle"><option value="neutral">NEUTRAL</option></select>') + '</div><div class="jvhint" id="jvQvStyleNo">Clip voices keep the style of their recording</div>' +
+      row('ADD VOICE', '<div class="jvseg"><button id="jvQvUp">UPLOAD AUDIO</button></div><input type="file" id="jvQvFile" accept="audio/*,.wav,.mp3,.flac,.ogg" style="display:none">') + '<div class="jvhint" id="jvQvUpH">10-20 s of one person talking, no music · becomes a clone voice</div>' +
       '<div id="jvQvCustom">' + row('OWN STYLE', '<input type="text" id="jvQvText" placeholder="e.g. sports commentator">') + '</div>' +
       row('EXPRESSIVENESS', '<input type="range" data-k="qv_temp" data-f="d" min="30" max="130" id="jvQvTemp">') + hint('0.9 = natural · new voice or style loads once (10-30 s)') +
       '<div class="jvrow" id="jvQvMoreB" style="cursor:pointer"><label>MORE</label><span></span><span class="val">&#9656;</span></div>' +
@@ -142,10 +145,21 @@
     mb.onclick = () => { const o = mo.style.display === 'none'; mo.style.display = o ? '' : 'none'; mb.querySelector('.val').innerHTML = o ? '&#9662;' : '&#9656;' };
     document.getElementById('jvQvVoice').onchange = e => set('qv_voice', e.target.value, true);
     document.getElementById('jvQvStyle').onchange = e => set('qv_style', e.target.value);
+    const up = document.getElementById('jvQvUp'), uf = document.getElementById('jvQvFile'), uh = document.getElementById('jvQvUpH');
+    up.onclick = () => { if (!online) { uh.textContent = 'Engine offline - start it first'; return } uf.click() };
+    uf.onchange = () => {
+      const f = uf.files[0]; uf.value = ''; if (!f) return;
+      up.textContent = 'UPLOADING...'; up.disabled = true;
+      fetch('http://127.0.0.1:8767/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f }).then(r => r.json()).then(j => {
+        if (!j.ok) { uh.textContent = 'FAILED: ' + j.msg; return }
+        if (!voices.find(v => v.id === j.id)) voices.push({ id: j.id, label: j.label, desc: 'Clone of your clip ' + j.file, kind: 'clone' });
+        uh.textContent = 'ADDED: ' + j.label + ' · first use loads 10-30 s'; set('qv_voice', j.id, true); fillVoices();
+      }).catch(() => { uh.textContent = 'FAILED: engine not reachable' }).finally(() => { up.textContent = 'UPLOAD AUDIO'; up.disabled = false });
+    };
     const tt = document.getElementById('jvQvText'); tt.value = S.qv_style_text; tt.onchange = () => set('qv_style_text', tt.value.trim());
     const sw = document.getElementById('jvQvStop'); sw.value = S.qv_stop; sw.onchange = () => set('qv_stop', sw.value);
     const r = document.getElementById('jvQvTemp'); r.oninput = () => { r.nextElementSibling.textContent = (r.value / 100).toFixed(2) }; r.onchange = () => set('qv_temp', r.value / 100);
-    vsec.querySelectorAll('#jvQv .jvseg, [data-k="qv"]').forEach(s => s.querySelectorAll('button').forEach(b => b.onclick = () => {
+    vsec.querySelectorAll('#jvQv .jvseg[data-k], [data-k="qv"]').forEach(s => s.querySelectorAll('button').forEach(b => b.onclick = () => {
       if (s.dataset.k !== 'qv') return set(s.dataset.k, b.dataset.v);
       set('qv', b.dataset.v === 'true');
       const fl = document.getElementById('jvFly'); if (S.qv && fl && !fl.classList.contains('hide')) document.getElementById('jvCb').click();

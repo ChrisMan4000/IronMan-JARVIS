@@ -20,6 +20,11 @@ import re
 import time
 import urllib.error
 import urllib.request
+
+try:  # Windows only: the user's saved environment variables
+    import winreg
+except ImportError:
+    winreg = None
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -71,6 +76,12 @@ class SonosError(Exception):
 def speaker_ip() -> str:
     """The speaker address from SONOS_IP; must be a private network address."""
     ip = os.environ.get("SONOS_IP", "").strip()
+    if not ip and winreg is not None:  # saved later in the HUD settings: read the user settings
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+                ip = str(winreg.QueryValueEx(key, "SONOS_IP")[0]).strip()
+        except OSError:
+            ip = ""
     if not ip:
         raise SonosError("SONOS_IP is not set (user environment variable).")
     try:
