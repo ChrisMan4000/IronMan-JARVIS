@@ -9,7 +9,7 @@
   const DEF = { qv: true, qv_voice: 'jarvis', qv_style: 'neutral', qv_style_text: '', qv_temp: 0.9, qv_speed: 'BAL', qv_sens: 'MED', qv_stop: 'thanks, thank you, danke, stop, stopp' };
   for (const k in DEF) if (S[k] === undefined) S[k] = DEF[k];
   const URL_WS = 'ws://127.0.0.1:8767/ws';
-  let ws = null, online = false, voices = [], styles = [], vstat = '', sid = 0, waits = {}, busy = false, queue = [], lvlM = 0, lvlO = 0, wasOn = false;
+  let ws = null, online = false, voices = [], styles = [], vstat = '', sid = 0, waits = new Map(), busy = false, queue = [], lvlM = 0, lvlO = 0, wasOn = false;
   const origListen = window.listen, origSpeak = window.speak;
   const seen = () => { try { return !!localStorage.getItem('jvQvSeen') } catch (e) { return false } };
   const active = () => S.qv && online;
@@ -32,7 +32,7 @@
   function connect() {
     try { ws = new WebSocket(URL_WS) } catch (e) { setTimeout(connect, 3000); return }
     ws.onopen = () => { online = true; try { localStorage.setItem('jvQvSeen', '1') } catch (e) { } status() };
-    ws.onclose = () => { online = false; ws = null; status(); for (const k in waits) { waits[k](true); delete waits[k] } setTimeout(connect, 3000) };
+    ws.onclose = () => { online = false; ws = null; status(); const open = [...waits.values()]; waits.clear(); open.forEach(w => w(true)); setTimeout(connect, 3000) };
     ws.onerror = () => { };
     ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data) } catch (e) { return } on_(m) };
   }
@@ -42,7 +42,7 @@
     if (m.type === 'voices') { voices = m.voices || voices; fillVoices(); status(); return }
     if (m.type === 'voice') { vstat = m.ok === false ? 'VOICE ERROR: ' + m.msg : m.ok ? '' : 'LOADING VOICE...'; status(); return }
     if (!active()) return;
-    if (m.type === 'said') { const w = waits[m.id]; if (w) { delete waits[m.id]; w(m.interrupted) } return }
+    if (m.type === 'said') { const w = waits.get(m.id); if (w) { waits.delete(m.id); w(m.interrupted) } return }
     if (m.type === 'state') { if (!on) return; if (m.state === 'speaking') state = 'speaking'; else if (m.state === 'thinking' && !busy) state = 'thinking'; else if (m.state === 'listening' && !busy) state = 'listening'; return }
     if (m.type === 'stopword') { if (typeof add === 'function') add('sys', '(stopped)'); return }
     if (m.type === 'heard') { if (!on) return; window.jvAskLang = String(m.lang || '').toLowerCase() || null; window.jvAskT = Date.now(); queue.push(m.text); pump(); return }
@@ -73,7 +73,7 @@
     const lang = window.jvSpeakLang ? window.jvSpeakLang(x) : 'en', id = ++sid;
     outAn = fOut; interrupted = false;
     playing = { stop() { tx({ type: 'stop' }) } };
-    const done = new Promise(r => { waits[id] = r; setTimeout(() => { if (waits[id]) { delete waits[id]; r(false) } }, 180000) });
+    const done = new Promise(r => { waits.set(id, r); setTimeout(() => { if (waits.delete(id)) r(false) }, 180000) });
     tx({ type: 'say', id, text: x, lang });
     const intr = await done; playing = null;
     if (intr) { interrupted = true; add('sys', '(interrupted)') }
@@ -99,7 +99,8 @@
     }
     sel.value = S.qv_voice;
     const st = document.getElementById('jvQvStyle');
-    if (st && styles.length) { st.innerHTML = styles.map(s => '<option value="' + s + '">' + s.toUpperCase() + '</option>').join(''); st.value = S.qv_style }
+    if (st && styles.length) { st.replaceChildren(...styles.map(s => new Option(String(s).toUpperCase(), s)));   // text only, never HTML
+      st.value = S.qv_style }
   }
   function status() {
     const e = document.getElementById('jvQvSt'); if (!e) return;
