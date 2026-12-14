@@ -89,6 +89,8 @@ def test_everything_else_needs_a_login(gw):
     page = gw.get("/hud.html", headers={"accept": "text/html"}, follow_redirects=False)
     assert page.status_code == 303 and page.headers["location"] == "/login"
     assert gw.get("/helper/").status_code == 401
+    assert gw.get("/voice/voices").status_code == 401
+    assert gw.post("/voice/tts", json={"text": "hi"}).status_code == 401
     assert gw.post("/v1/chat/completions", json={}).status_code == 401
 
 
@@ -107,6 +109,8 @@ def test_public_icons_skip_the_login(gw):
         ("/helper/m/list", "http://127.0.0.1:8765", "/m/list"),
         ("/helper", "http://127.0.0.1:8765", "/"),
         ("/wake", "http://127.0.0.1:8766", "/"),
+        ("/voice/tts", "http://127.0.0.1:8767", "/tts"),
+        ("/voices", "http://localhost:5173", "/voices"),
         ("/v1/chat/completions", "http://127.0.0.1:8000", "/v1/chat/completions"),
         ("/api/tools", "http://127.0.0.1:8000", "/api/tools"),
         ("/hud.html", "http://localhost:5173", "/hud.html"),

@@ -2,18 +2,20 @@
    When VOICE ENGINE is ON in settings, the engine is the HUD's ears and mouth: it hears you (echo
    cancelled, you can talk over Jarvis), the HUD brain answers as before (shortcuts, tools, chat log),
    and the engine speaks the answer. OFF or engine offline = the old voice, unchanged. The ENGINE switch only shows once the engine has
-   answered on this PC (remembered in localStorage), so PCs without it never see it. */
+   answered on this PC (remembered in localStorage), so PCs without it never see it.
+   Over the gateway (phone, port 8443) the engine's ears and mouth would be the PC's. There the page keeps its own microphone and
+   player (the old listen/speak in hud.html) and only gets the sound of the live voice from the engine (REMOTE, /voice/...). */
 (function () {
   'use strict';
   const S = window.HUDS = window.HUDS || {};
   const DEF = { qv: true, qv_voice: 'jarvis', qv_style: 'neutral', qv_style_text: '', qv_temp: 0.9, qv_speed: 'BAL', qv_sens: 'MED', qv_stop: 'thanks, thank you, danke, stop, stopp' };
   for (const k in DEF) if (S[k] === undefined) S[k] = DEF[k];
   window.jvQvDef = DEF;   // RESET in the settings panel
-  const URL_WS = 'ws://127.0.0.1:8767/ws';
+  const URL_WS = 'ws://127.0.0.1:8767/ws', REMOTE = location.port === '8443', HTTP = REMOTE ? '/voice' : 'http://127.0.0.1:8767';
   let ws = null, online = false, voices = [], styles = [], vstat = '', sid = 0, waits = new Map(), busy = false, queue = [], lvlM = 0, lvlO = 0, wasOn = false;
   const origListen = window.listen, origSpeak = window.speak;
   const seen = () => { try { return !!localStorage.getItem('jvQvSeen') } catch (e) { return false } };
-  const active = () => S.qv && online;
+  const active = () => S.qv && online && !REMOTE;   // the engine on this PC listens and speaks
   const tx = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)) };
 
   /* ---- settings sent to the engine ---- */
@@ -23,11 +25,33 @@
     const o = { style: S.qv_style, style_text: S.qv_style_text, temperature: S.qv_temp, chunk: CH[S.qv_speed] || 8,
       barge_ms: s[0], echo: s[1], stop_words: S.qv_stop, volume: S.vol ?? 100 };
     if (withVoice) o.voice = S.qv_voice;
+    if (REMOTE) delete o.volume;   // that is the PC's speaker; the phone has its own volume
     return o;
   }
   let lastSent = '', sentVoice = '';
-  function pushSettings(withVoice) { if (S.qv_voice !== sentVoice) withVoice = true; if (withVoice) sentVoice = S.qv_voice; const o = engineSettings(withVoice); const j = JSON.stringify(o); if (!withVoice && j === lastSent) return; lastSent = j; tx({ type: 'settings', settings: o }) }
+  function pushSettings(withVoice) { if (S.qv_voice !== sentVoice) withVoice = true; if (withVoice) sentVoice = S.qv_voice; const o = engineSettings(withVoice); const j = JSON.stringify(o); if (!withVoice && j === lastSent) return; lastSent = j; if (REMOTE) post(o); else tx({ type: 'settings', settings: o }) }
   setInterval(() => { if (online) pushSettings(false); status() }, 1000);   // also picks up the saved settings once the server sent them   // e.g. VOICE VOLUME changed in the panel
+
+  /* ---- phone: plain requests through the gateway instead of the socket ---- */
+  function post(o) { fetch(HTTP + '/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) }).then(r => { if (!r.ok) throw 0 }).catch(() => { lastSent = ''; sentVoice = '' }) }   // failed: the next second tries again
+  async function poll() {
+    if (!document.hidden) {
+      let j = null; try { const r = await fetch(HTTP + '/voices', { signal: AbortSignal.timeout(8000) }); if (r.ok) j = await r.json() } catch (e) { /* engine or gateway not reachable */ }
+      const was = online; online = !!(j && j.status === 'ready');
+      if (online) {
+        if (JSON.stringify(voices) !== JSON.stringify(j.voices)) { voices = j.voices; styles = j.styles || styles; fillVoices() }
+        vstat = j.error ? 'VOICE ERROR: ' + j.error : j.loading ? 'LOADING VOICE...' : '';
+        if (!was) { try { localStorage.setItem('jvQvSeen', '1') } catch (e) { } lastSent = ''; sentVoice = ''; pushSettings(true) }
+      }
+      status();
+    }
+    setTimeout(poll, online ? 5000 : 3000);
+  }
+  if (REMOTE) {
+    const useQ = () => S.qv && online;
+    window.jvTtsCushion = () => useQ() ? 0.6 : 0;
+    window.jvTtsFetch = (url, o) => !useQ() ? fetch(url, o) : fetch(HTTP + '/tts', o).then(r => r.ok ? r : fetch(url, o), e => { if (o.signal && o.signal.aborted) throw e; return fetch(url, o) });   // live voice not there: the old voice speaks
+  }
 
   /* ---- connection ---- */
   function connect() {
@@ -148,7 +172,7 @@
     uf.onchange = () => {
       const f = uf.files[0]; uf.value = ''; if (!f) return;
       up.textContent = 'UPLOADING...'; up.disabled = true;
-      fetch('http://127.0.0.1:8767/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f }).then(r => r.json()).then(j => {
+      fetch(HTTP + '/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f }).then(r => r.json()).then(j => {
         if (!j.ok) { uh.textContent = 'FAILED: ' + j.msg; return }
         if (!voices.find(v => v.id === j.id)) voices.push({ id: j.id, label: j.label, desc: 'Clone of your clip ' + j.file, kind: 'clone' });
         uh.textContent = 'ADDED: ' + j.label + ' · first use loads 10-30 s'; set('qv_voice', j.id, true); fillVoices();
@@ -161,7 +185,7 @@
       if (s.dataset.k !== 'qv') return set(s.dataset.k, b.dataset.v);
       set('qv', b.dataset.v === 'true');
       const fl = document.getElementById('jvFly'); if (S.qv && fl && !fl.classList.contains('hide')) document.getElementById('jvCb').click();
-      if (on) { if (S.qv && online) { micAn = fMic; tx({ type: 'on' }); state = 'listening' } else { tx({ type: 'off' }) } }
+      if (on && !REMOTE) { if (S.qv && online) { micAn = fMic; tx({ type: 'on' }); state = 'listening' } else { tx({ type: 'off' }) } }
     }));
     function sync() {
       r.value = Math.round(S.qv_temp * 100); r.nextElementSibling.textContent = (+S.qv_temp).toFixed(2);
@@ -172,5 +196,5 @@
     return true;
   }
   (function tryBuild(n) { if (!build() && n < 50) setTimeout(() => tryBuild(n + 1), 200) })(0);
-  connect();
+  if (REMOTE) poll(); else connect();
 })();

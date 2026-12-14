@@ -8,10 +8,12 @@ HUD -> engine: {"type":"on"} {"type":"off"} {"type":"say","id":1,"text":"..","la
 engine -> HUD: {"type":"state","state":"listening|speaking|thinking|idle"} {"type":"heard","text","lang"}
                {"type":"said","id","interrupted"} {"type":"barge"} {"type":"stopword"} {"type":"lvl","mic","out"}
                {"type":"voice","voice","ok","msg"} {"type":"hello","voices":[..],"settings":{..}}
+Phone page (through tools/gateway.py, plays the sound itself): GET /voices, POST /settings, POST /tts -> 24 kHz 16-bit mono PCM
 Start: start-hud.ps1"""
 import asyncio
 import json
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -147,7 +149,7 @@ def main():
     import uvicorn
     from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
     from fastapi.middleware.cors import CORSMiddleware
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import JSONResponse, StreamingResponse
 
     from contextlib import asynccontextmanager
 
@@ -162,7 +164,7 @@ def main():
     app = FastAPI(lifespan=lifespan)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
     clients = set()
-    st = {"engine": None, "status": "loading", "settings": {}}
+    st = {"engine": None, "status": "loading", "settings": {}, "voice_loading": 0, "voice_error": ""}
     loop_ref = {}
 
     def send(msg):
@@ -208,11 +210,16 @@ def main():
                 refs[Path(vv["ref_audio"]).name] = txt
                 REFS.write_text(json.dumps(refs, indent=1), "utf-8")
             send({"type": "voice", "voice": want, "ok": None, "msg": "loading voice..."})
+            st["voice_loading"] += 1
+            st["voice_error"] = ""
             try:
                 await asyncio.get_running_loop().run_in_executor(eng.tts_pool, t.set_voice, want)
                 send({"type": "voice", "voice": t.voice, "ok": True, "msg": "ready"})
             except Exception as e:
+                st["voice_error"] = str(e)[:200]
                 send({"type": "voice", "voice": t.voice, "ok": False, "msg": str(e)[:200]})
+            finally:
+                st["voice_loading"] -= 1
 
     async def boot():
         from .audio import Mic, Player
@@ -278,6 +285,67 @@ def main():
                              "desc": "Clone of your clip " + w.name, "aliases": []}
         send({"type": "voices", "voices": voice_list(e)})
         return {"ok": True, "id": vid, "label": w.stem.upper()[:22], "file": w.name}
+
+    def from_hud(request):      # any other website could post here too
+        return request.headers.get("origin") in HUD_ORIGINS
+
+    @app.get("/voices")
+    async def voices_ep():
+        e = st["engine"]
+        return {"status": st["status"], "voices": voice_list(e) if e else [], "voice": e.tts.voice if e else None,
+                "styles": list(STYLES) + ["custom"], "loading": st["voice_loading"] > 0, "error": st["voice_error"]}
+
+    @app.post("/settings")
+    async def settings_ep(request: Request):
+        if not from_hud(request):
+            return JSONResponse({"ok": False, "msg": "refused: not from the HUD"}, status_code=403)
+        e, s = st["engine"], await request.json()
+        if not e or not isinstance(s, dict):
+            return JSONResponse({"ok": False, "msg": "engine not ready yet"}, status_code=503)
+        asyncio.create_task(apply_settings(e, s))
+        return {"ok": True}
+
+    @app.post("/tts")
+    async def tts_ep(request: Request):
+        """Sound of the live voice for a page that plays it itself. Nothing comes out of this PC's speaker."""
+        if not from_hud(request):
+            return JSONResponse({"ok": False, "msg": "refused: not from the HUD"}, status_code=403)
+        e, m = st["engine"], await request.json()
+        text = str(m.get("text") or "").strip()[:2000]
+        if not e or not text:
+            return JSONResponse({"ok": False, "msg": "engine not ready yet" if not e else "no text"}, status_code=503 if not e else 400)
+        lang = str(m.get("language_id") or "en")
+        from .audio import OUT_SR, resample
+        loop, q, stop = asyncio.get_running_loop(), asyncio.Queue(), threading.Event()
+
+        def work():                                                # GPU thread, shared with the PC's own voice: one after the other
+            try:
+                if stop.is_set():
+                    return
+                for pcm, sr in e.tts.stream(text, lang) if hasattr(e.tts, "stream") else [e.tts.synth(text, lang)]:
+                    if stop.is_set():
+                        break
+                    x = np.clip(resample(pcm, sr, OUT_SR), -1, 1) * 32767
+                    loop.call_soon_threadsafe(q.put_nowait, x.astype("<i2").tobytes())
+            except Exception as ex:
+                print("phone voice error:", repr(ex), flush=True)
+            finally:
+                loop.call_soon_threadsafe(q.put_nowait, None)
+
+        loop.run_in_executor(e.tts_pool, work)
+        first = await q.get()
+        if first is None:                                          # nothing made: the page falls back to the old voice
+            return JSONResponse({"ok": False, "msg": "no sound"}, status_code=502)
+
+        async def body():
+            try:
+                part = first
+                while part is not None:
+                    yield part
+                    part = await q.get()
+            finally:
+                stop.set()                                         # page stopped or gone: stop the GPU work too
+        return StreamingResponse(body(), media_type="application/octet-stream")
 
     @app.get("/status")
     async def status():

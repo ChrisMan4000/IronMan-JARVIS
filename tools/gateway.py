@@ -4,6 +4,7 @@ Listens on 0.0.0.0:8443 (HTTPS, mkcert certificate) and forwards, after a
 password login, to the services that stay on 127.0.0.1:
   /helper/*  -> helper   127.0.0.1:8765  (path prefix removed)
   /wake      -> wake     127.0.0.1:8766
+  /voice/*   -> live voice engine 127.0.0.1:8767 (optional; path prefix removed)
   /v1 /health /api -> Jarvis server 8000
   everything else  -> Vite 5173 (page and hud.html)
 The gateway is the trust boundary: it sets the Host / Origin headers the helper
@@ -60,6 +61,7 @@ MAX_TRIES = 5  # wrong passwords in a row before a lockout
 LOCKOUT_SECONDS = 300
 # The services behind the gateway (all on this PC only).
 WAKE_URL = "http://127.0.0.1:8766"
+VOICE_URL = "http://127.0.0.1:8767"
 SERVER_URL = "http://127.0.0.1:8000"
 VITE_URL = "http://localhost:5173"  # also the HUD origin the helper trusts
 # Headers that belong to one connection and must not be passed on by a proxy.
@@ -285,6 +287,12 @@ def backend_for(path: str) -> tuple[str, str, dict[str, str]]:
             WAKE_URL,
             path[len("/wake") :] or "/",
             {"host": "127.0.0.1:8766"},
+        )
+    if path.startswith("/voice/"):
+        return (
+            VOICE_URL,
+            path[len("/voice") :],
+            {"host": "127.0.0.1:8767", "origin": VITE_URL},
         )
     if path.startswith("/v1") or path == "/health" or path.startswith("/api/"):
         return SERVER_URL, path, {"host": "localhost:8000"}
