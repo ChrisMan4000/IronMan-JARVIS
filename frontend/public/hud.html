@@ -26,11 +26,11 @@ html.phn #bar input[type=text]{font-size:16px !important;padding:12px 10px !impo
 html.phn #bar button{padding:11px 12px !important}
 html.phn #tChip{font-size:13px !important}
 html.phn #lampBox{left:50% !important;top:calc(50px + var(--pt,0px)) !important;transform:translateX(-50%);font-size:12px !important;gap:1.6em !important;animation:phnIn 1s ease 1.6s both}
-html.phn #mname{position:fixed !important;left:50% !important;top:calc(76px + var(--pt,0px)) !important;transform:translateX(-50%);width:min(88vw,380px) !important;height:auto !important;padding:8px 10px !important;font-size:14px !important;text-align:center !important;animation:phnIn 1s ease 1.8s both}
+html.phn #mname{position:fixed !important;left:50% !important;top:calc(76px + var(--pt,0px)) !important;transform:translateX(-50%);width:min(61vw,266px) !important;height:auto !important;padding:5px 7px !important;font-size:10px !important;text-align:center !important;animation:phnIn 1s ease 1.8s both}
 html.phn #mset,html.phn #mstat{display:none !important}
-html.phn #mlist{position:fixed !important;left:50% !important;top:calc(118px + var(--pt,0px)) !important;transform:translateX(-50%);width:min(88vw,380px) !important;max-height:50vh !important;overflow:auto !important;font-size:14px !important;z-index:20 !important;text-align:center !important}html.phn #lampG{display:inline !important}html.phn #mlist div{white-space:normal !important}
+html.phn #mlist{position:fixed !important;left:50% !important;top:calc(108px + var(--pt,0px)) !important;transform:translateX(-50%);width:min(88vw,380px) !important;max-height:50vh !important;overflow:auto !important;font-size:14px !important;z-index:20 !important;text-align:center !important}html.phn #lampG{display:inline !important}html.phn #mlist div{white-space:normal !important}
 html.phn #log,html.phn #bar{animation:phnIn 1s ease 2s both}
-html.phn body #hDel{left:auto !important;top:auto !important;right:calc(3vw + 6px) !important;bottom:calc(env(safe-area-inset-bottom,0px) + 64px + var(--log-h) - 32px) !important;animation:phnIn 1s ease 2s both}
+html.phn body #hDel{left:auto !important;top:auto !important;right:3vw !important;bottom:calc(env(safe-area-inset-bottom,0px) + 64px + var(--log-h) + 5px) !important;animation:phnIn 1s ease 2s both}
 html.phn body #jvGear{left:8px;top:calc(8px + var(--pt,0px));width:32px;height:32px}html.phn body #jvGear svg{width:18px;height:18px}html.phn body #jvSet{left:8px;top:calc(48px + var(--pt,0px));width:calc(100vw - 16px)}html.phn body #jvSet .scr{max-height:calc(100vh - 72px - var(--pt,0px));max-height:calc(100dvh - 72px - var(--pt,0px))}html.phn .jvrow{grid-template-columns:96px minmax(0,1fr) 34px;gap:8px}html.phn .jvhint{margin-left:104px}
 html.phn body #jvFly,html.phn body #jvSh{left:8px !important;top:auto !important;bottom:8px !important;width:calc(100vw - 16px);box-sizing:border-box;max-height:55vh;overflow:auto;z-index:62}html.phn #jvLink,html.phn .jvshlink{display:none !important}   /* the fold-outs open as a sheet at the bottom, there is no room beside the panel */
 html.phn body #hudVer{right:auto !important;left:3vw !important;bottom:calc(env(safe-area-inset-bottom,0px) + 64px + var(--log-h) + 5px) !important}   /* above the chat box: the mic button sits in the corner */
@@ -326,16 +326,16 @@ async function speak(t){
   const HS=window.HUDS||{},lang=window.jvSpeakLang?window.jvSpeakLang(spoken):'en',SR=24000;
   window.MICMX=0;window.MICPK=0;interrupted=false;const stopB=await bargeStart();let cancel=false;
   outAn=ctx.createAnalyser();outAn.fftSize=1024;const vol=ctx.createGain();vol.gain.value=Math.max(0,Math.min(1,(HS.vol??100)/100));outAn.connect(vol);vol.connect(ctx.destination);
-  const srcs=[],cush=window.jvTtsCushion?window.jvTtsCushion():0;let tNext=0,started=false;   // cush: live voice over the network, collect a little more sound before it starts
+  const srcs=[];let tNext=0,started=false;
   playing={stop(){cancel=true;for(const s of srcs)try{s.stop()}catch{/* not started */}}};   // streamed voice: many small sounds back to back
   const sched=ab=>{if(cancel||!on||interrupted)return;const s=ctx.createBufferSource();s.buffer=ab;s.connect(outAn);const now=ctx.currentTime;
-    if(tNext<now+0.03)tNext=now+(started?0.03+cush/2:0.15+cush);s.start(tNext);tNext+=ab.duration;srcs.push(s);started=true;state='speaking'};
+    if(tNext<now+0.03)tNext=now+(started?0.03:0.15);s.start(tNext);tNext+=ab.duration;srcs.push(s);started=true;state='speaking'};
   const emit=i16=>{const f=new Float32Array(i16.length);for(let k=0;k<i16.length;k++)f[k]=i16[k]/32768;const ab=ctx.createBuffer(1,f.length,SR);ab.copyToChannel(f,0);sched(ab)};
   let hold=new Int16Array(0);   // the voice engine ends every piece with 0.1-0.5 s of silence (measured): the last 0.55 s is held back and the silent end is cut, so pieces join without a gap
   const pcm=i16=>{const m=new Int16Array(hold.length+i16.length);m.set(hold);m.set(i16,hold.length);const keep=Math.floor(SR*0.55);if(m.length>keep){emit(m.slice(0,m.length-keep));hold=m.slice(m.length-keep)}else hold=m};
   const flush=()=>{let e=hold.length;while(e>0&&Math.abs(hold[e-1])<400)e--;e=Math.min(hold.length,e+Math.floor(SR*0.05));if(e>0)emit(hold.slice(0,e));hold=new Int16Array(0)};
   const acs=[];const open=x=>{const body={text:x,voice:HS.voice||undefined,speed:HS.speed,exaggeration:HS.exaggeration,temperature:HS.temperature,language_id:lang};const ac=new AbortController();acs.push(ac);
-    const pr=(window.jvTtsFetch||fetch)('/v1/speech/synthesize_stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.any([ac.signal,AbortSignal.timeout(60000)])});pr.catch(()=>{});return pr};   // the next piece is requested while the current one plays: the voice engine queues it and starts it the moment the last one ends
+    const pr=fetch('/v1/speech/synthesize_stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.any([ac.signal,AbortSignal.timeout(60000)])});pr.catch(()=>{});return pr};   // the next piece is requested while the current one plays: the voice engine queues it and starts it the moment the last one ends
   const piece=async(x,rp)=>{
     let r=await rp;   // a voice piece that never comes back must not leave the HUD on SPEAKING
     if(r.status===501||r.status===404){r=await fetch('/v1/speech/synthesize',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:x}),signal:AbortSignal.timeout(45000)});   // voice engine without streaming (e.g. Kokoro): whole piece
@@ -610,9 +610,9 @@ const lv=(typeof level==='number'&&isFinite(level))?level:0;
 const tg=Math.min(1,Math.max(lv,state==='thinking'?0.6+0.2*Math.sin(t/200):0.08));
 S.act+=(tg-S.act)*0.1;const av=S.act;
 S.rot+=dt*(0.25+av*1.8);S.pulse+=dt*(1.5+av*4);S.sig+=dt*(0.4+av*1.2);
-const top0=125+S.pt,logTop=Hh-64-(Hh*0.24-17),gap=logTop-top0,first=JarvisHud.neural===undefined&&!brainLost,NB=brainMake();
-const bs=Math.round(Math.max(120,Math.min(W,gap-30)));   /* brain picture, with room for the label below */
-const R=NB?bs/3:Math.max(40,Math.min(W*0.26,(gap-28)/2.95)),cx=W/2,cy=NB?top0+bs/2:top0+gap/2-10,rr=R*1.22,ly=NB?cy+bs/2+10:cy+rr*1.2+16;
+const top0=115+S.pt,logTop=Hh-64-(Hh*0.24-17),gap=logTop-top0,first=JarvisHud.neural===undefined&&!brainLost,NB=brainMake();
+const bs=Math.round(Math.max(120,Math.min(W,gap-58)));   /* brain picture, with room below for the label and the row with version, tokens and trash */
+const R=NB?bs/3:Math.max(40,Math.min(W*0.26,(gap-56)/2.95)),cx=W/2,cy=NB?top0+bs/2:top0+gap/2-24,rr=R*1.22,ly=NB?cy+bs/2+10:cy+rr*1.2+16;
 if(NB){brainPlace(NB,cx,cy,bs);if(first&&!(window.HUDS&&HUDS.intro===false))NB.intro(4)}
 S.cx=cx;S.cy=cy;S.R=R;
 const gl=g.createRadialGradient(cx,cy,0,cx,cy,R*1.8);

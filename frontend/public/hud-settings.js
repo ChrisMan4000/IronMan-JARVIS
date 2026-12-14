@@ -70,7 +70,9 @@
     if (!tokEl) { tokEl = document.createElement('div'); tokEl.id = 'jvTok'; document.body.appendChild(tokEl) }
     const n = u.completion_tokens || 0, all = u.total_tokens || (n + (u.prompt_tokens || 0)), tps = ms > 0 ? n / (ms / 1000) : 0;
     const t0 = performance.now(); cancelAnimationFrame(tokT); tokEl.style.display = 'block';
-    const place = () => { const r = log.getBoundingClientRect(); tokEl.style.left = (r.right - tokEl.offsetWidth - 10) + 'px'; tokEl.style.top = (r.bottom - tokEl.offsetHeight - 8) + 'px' };
+    const place = () => { const r = log.getBoundingClientRect();
+      if (window.PHN) { tokEl.style.left = (r.right - tokEl.offsetWidth - 34) + 'px'; tokEl.style.top = (r.top - tokEl.offsetHeight - 7) + 'px'; return }   // phone: above the chat box, left of the trash button
+      tokEl.style.left = (r.right - tokEl.offsetWidth - 10) + 'px'; tokEl.style.top = (r.bottom - tokEl.offsetHeight - 8) + 'px' };
     const step = () => { const k = Math.min(1, (performance.now() - t0) / 700), e = 1 - Math.pow(1 - k, 3);
       tokEl.innerHTML = '<b>' + Math.round(n * e) + '</b> tok · <b>' + Math.round(tps * e) + '</b> tok/s · ctx <b>' + Math.round(all * e).toLocaleString('en') + '</b>';
       place(); if (k < 1) tokT = requestAnimationFrame(step) };

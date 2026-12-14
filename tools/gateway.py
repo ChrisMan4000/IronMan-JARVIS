@@ -4,7 +4,8 @@ Listens on 0.0.0.0:8443 (HTTPS, mkcert certificate) and forwards, after a
 password login, to the services that stay on 127.0.0.1:
   /helper/*  -> helper   127.0.0.1:8765  (path prefix removed)
   /wake      -> wake     127.0.0.1:8766
-  /voice/*   -> live voice engine 127.0.0.1:8767 (optional; path prefix removed)
+  /voice/*   -> live voice engine 127.0.0.1:8767 (optional; path prefix removed);
+                /voice/phone is a WebSocket: the phone's microphone and the live voice
   /v1 /health /api -> Jarvis server 8000
   everything else  -> Vite 5173 (page and hud.html)
 The gateway is the trust boundary: it sets the Host / Origin headers the helper
@@ -15,6 +16,7 @@ Files (never share them): %USERPROFILE%\\.openjarvis\\gateway\\{cert,key}.pem, a
 from __future__ import annotations
 
 import argparse
+import asyncio
 import getpass
 import hashlib
 import hmac
@@ -27,21 +29,23 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TypedDict
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import uvicorn
+import websockets
 from helper_http import HELPER_URL  # tools\\helper_http.py (stdlib only)
 from starlette.applications import Starlette
 from starlette.background import BackgroundTask
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import (
     HTMLResponse,
     RedirectResponse,
     Response,
     StreamingResponse,
 )
-from starlette.routing import Route
+from starlette.routing import Route, WebSocketRoute
+from starlette.websockets import WebSocket, WebSocketDisconnect
 
 GATEWAY_DIR = Path(
     os.environ.get("JARVIS_GATEWAY_DIR") or (Path.home() / ".openjarvis" / "gateway")
@@ -62,6 +66,7 @@ LOCKOUT_SECONDS = 300
 # The services behind the gateway (all on this PC only).
 WAKE_URL = "http://127.0.0.1:8766"
 VOICE_URL = "http://127.0.0.1:8767"
+VOICE_WS = "ws://127.0.0.1:8767/phone"
 SERVER_URL = "http://127.0.0.1:8000"
 VITE_URL = "http://localhost:5173"  # also the HUD origin the helper trusts
 # Headers that belong to one connection and must not be passed on by a proxy.
@@ -175,7 +180,7 @@ def cookie_valid(auth: GatewayAuth | None, cookie: str) -> bool:
     return hmac.compare_digest(signature, sign(auth["secret"], expires))
 
 
-def authed(request: Request) -> bool:
+def authed(request: HTTPConnection) -> bool:
     return cookie_valid(load_auth(), request.cookies.get(COOKIE, ""))
 
 
@@ -348,6 +353,48 @@ async def proxy(request: Request) -> Response:
     )
 
 
+def same_origin(conn: HTTPConnection) -> bool:
+    """A browser may send the cookie with another site's WebSocket: only our own page may open one."""
+    return urlsplit(conn.headers.get("origin", "")).netloc == conn.headers.get("host")
+
+
+async def voice_socket(ws: WebSocket) -> None:
+    """Relay between the phone page and the live voice engine."""
+    if not authed(ws) or not same_origin(ws):
+        await ws.close(1008)
+        return
+    try:
+        engine = await websockets.connect(
+            VOICE_WS, origin=VITE_URL, open_timeout=15, proxy=None
+        )
+    except (OSError, TimeoutError, websockets.WebSocketException):
+        await ws.close(1013)  # engine off or still loading: the page tries again
+        return
+
+    async def from_phone() -> None:
+        while (m := await ws.receive())["type"] != "websocket.disconnect":
+            await engine.send(m["text"] if m.get("text") is not None else m["bytes"])
+
+    async def from_engine() -> None:
+        async for m in engine:
+            await (ws.send_text(m) if isinstance(m, str) else ws.send_bytes(m))
+
+    tasks: list[asyncio.Task[None]] = []
+    try:
+        await ws.accept()
+        tasks = [asyncio.create_task(c) for c in (from_phone(), from_engine())]
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await engine.close()
+        try:
+            await ws.close()
+        except (RuntimeError, WebSocketDisconnect):  # the phone is already gone
+            pass
+
+
 @asynccontextmanager
 async def lifespan(app: Starlette) -> AsyncIterator[None]:
     """One shared HTTP client for all forwarded requests, closed on shutdown."""
@@ -363,6 +410,7 @@ app = Starlette(
     routes=[
         Route("/login", login, methods=["GET", "POST"]),
         Route("/logout", logout, methods=["POST"]),  # POST: a link or image cannot log you out
+        WebSocketRoute("/voice/phone", voice_socket),
         Route(
             "/{path:path}",
             proxy,

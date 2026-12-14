@@ -13,6 +13,7 @@ import pytest
 pytest.importorskip("starlette")
 pytest.importorskip("uvicorn")
 from starlette.testclient import TestClient  # noqa: E402
+from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
 TOOLS = str(Path(__file__).resolve().parents[2] / "tools")
 if TOOLS not in sys.path:
@@ -89,8 +90,7 @@ def test_everything_else_needs_a_login(gw):
     page = gw.get("/hud.html", headers={"accept": "text/html"}, follow_redirects=False)
     assert page.status_code == 303 and page.headers["location"] == "/login"
     assert gw.get("/helper/").status_code == 401
-    assert gw.get("/voice/voices").status_code == 401
-    assert gw.post("/voice/tts", json={"text": "hi"}).status_code == 401
+    assert gw.post("/voice/upload", content=b"x").status_code == 401
     assert gw.post("/v1/chat/completions", json={}).status_code == 401
 
 
@@ -109,7 +109,7 @@ def test_public_icons_skip_the_login(gw):
         ("/helper/m/list", "http://127.0.0.1:8765", "/m/list"),
         ("/helper", "http://127.0.0.1:8765", "/"),
         ("/wake", "http://127.0.0.1:8766", "/"),
-        ("/voice/tts", "http://127.0.0.1:8767", "/tts"),
+        ("/voice/upload", "http://127.0.0.1:8767", "/upload"),
         ("/voices", "http://localhost:5173", "/voices"),
         ("/v1/chat/completions", "http://127.0.0.1:8000", "/v1/chat/completions"),
         ("/api/tools", "http://127.0.0.1:8000", "/api/tools"),
@@ -137,3 +137,15 @@ def test_helper_gets_the_hud_origin_and_no_cookie():
         "host": "127.0.0.1:8765",
         "origin": "http://localhost:5173",
     }
+
+
+def test_phone_voice_needs_login_and_own_page(gw, monkeypatch):
+    with pytest.raises(WebSocketDisconnect):  # no login
+        with gw.websocket_connect("/voice/phone"):
+            pass
+    monkeypatch.setattr(gateway, "authed", lambda conn: True)
+    with pytest.raises(WebSocketDisconnect):  # logged in, but another website opens it
+        with gw.websocket_connect(
+            "/voice/phone", headers={"origin": "https://evil.example"}
+        ):
+            pass

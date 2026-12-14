@@ -3,19 +3,20 @@
    cancelled, you can talk over Jarvis), the HUD brain answers as before (shortcuts, tools, chat log),
    and the engine speaks the answer. OFF or engine offline = the old voice, unchanged. The ENGINE switch only shows once the engine has
    answered on this PC (remembered in localStorage), so PCs without it never see it.
-   Over the gateway (phone, port 8443) the engine's ears and mouth would be the PC's. There the page keeps its own microphone and
-   player (the old listen/speak in hud.html) and only gets the sound of the live voice from the engine (REMOTE, /voice/...). */
+   Over the gateway (phone, port 8443) the engine's ears and mouth are the phone's: the same socket also carries the sound (REMOTE,
+   /voice/phone, hud-phone-audio.js). The phone's own echo canceller runs first, so you can talk over Jarvis there too. */
 (function () {
   'use strict';
   const S = window.HUDS = window.HUDS || {};
   const DEF = { qv: true, qv_voice: 'jarvis', qv_style: 'neutral', qv_style_text: '', qv_temp: 0.9, qv_speed: 'BAL', qv_sens: 'MED', qv_stop: 'thanks, thank you, danke, stop, stopp' };
   for (const k in DEF) if (S[k] === undefined) S[k] = DEF[k];
   window.jvQvDef = DEF;   // RESET in the settings panel
-  const URL_WS = 'ws://127.0.0.1:8767/ws', REMOTE = location.port === '8443', HTTP = REMOTE ? '/voice' : 'http://127.0.0.1:8767';
+  const REMOTE = location.port === '8443', URL_WS = REMOTE ? 'wss://' + location.host + '/voice/phone' : 'ws://127.0.0.1:8767/ws', HTTP = REMOTE ? '/voice' : 'http://127.0.0.1:8767';
   let ws = null, online = false, voices = [], styles = [], vstat = '', sid = 0, waits = new Map(), busy = false, queue = [], lvlM = 0, lvlO = 0, wasOn = false;
   const origListen = window.listen, origSpeak = window.speak;
   const seen = () => { try { return !!localStorage.getItem('jvQvSeen') } catch (e) { return false } };
-  const active = () => S.qv && online && !REMOTE;   // the engine on this PC listens and speaks
+  let noLive = false, node = null, micSrc = null, pMic = null, pOut = null;   // phone only; noLive: this browser cannot do it, the old voice stays
+  const active = () => S.qv && online && !noLive;
   const tx = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)) };
 
   /* ---- settings sent to the engine ---- */
@@ -25,45 +26,69 @@
     const o = { style: S.qv_style, style_text: S.qv_style_text, temperature: S.qv_temp, chunk: CH[S.qv_speed] || 8,
       barge_ms: s[0], echo: s[1], stop_words: S.qv_stop, volume: S.vol ?? 100 };
     if (withVoice) o.voice = S.qv_voice;
-    if (REMOTE) delete o.volume;   // that is the PC's speaker; the phone has its own volume
     return o;
   }
   let lastSent = '', sentVoice = '';
-  function pushSettings(withVoice) { if (S.qv_voice !== sentVoice) withVoice = true; if (withVoice) sentVoice = S.qv_voice; const o = engineSettings(withVoice); const j = JSON.stringify(o); if (!withVoice && j === lastSent) return; lastSent = j; if (REMOTE) post(o); else tx({ type: 'settings', settings: o }) }
+  function pushSettings(withVoice) { if (S.qv_voice !== sentVoice) withVoice = true; if (withVoice) sentVoice = S.qv_voice; const o = engineSettings(withVoice); const j = JSON.stringify(o); if (!withVoice && j === lastSent) return; lastSent = j; tx({ type: 'settings', settings: o }) }
   setInterval(() => { if (online) pushSettings(false); status() }, 1000);   // also picks up the saved settings once the server sent them   // e.g. VOICE VOLUME changed in the panel
 
-  /* ---- phone: plain requests through the gateway instead of the socket ---- */
-  function post(o) { fetch(HTTP + '/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) }).then(r => { if (!r.ok) throw 0 }).catch(() => { lastSent = ''; sentVoice = '' }) }   // failed: the next second tries again
-  async function poll() {
-    if (!document.hidden) {
-      let j = null; try { const r = await fetch(HTTP + '/voices', { signal: AbortSignal.timeout(8000) }); if (r.ok) j = await r.json() } catch (e) { /* engine or gateway not reachable */ }
-      const was = online; online = !!(j && j.status === 'ready');
-      if (online) {
-        if (JSON.stringify(voices) !== JSON.stringify(j.voices)) { voices = j.voices; styles = j.styles || styles; fillVoices() }
-        vstat = j.error ? 'VOICE ERROR: ' + j.error : j.loading ? 'LOADING VOICE...' : '';
-        if (!was) { try { localStorage.setItem('jvQvSeen', '1') } catch (e) { } lastSent = ''; sentVoice = ''; pushSettings(true) }
+  /* ---- phone: microphone and speaker of this page ---- */
+  const toNode = m => { if (node) node.port.postMessage(m) };
+  let micRest = () => { };
+  if (REMOTE && navigator.mediaDevices) {
+    /* iOS forgets the permission of a Home Screen app when the app closes, and asks again when no microphone was open for a while.
+       So one microphone stays open while JARVIS is open: muted when the voice is off, given back after 10 minutes. */
+    const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    let base = null, asking = null, restT = 0;
+    const tr = () => base && base.getAudioTracks()[0];
+    navigator.mediaDevices.getUserMedia = async c => {
+      if (!c || !c.audio || c.video) return gum(c);
+      clearTimeout(restT);
+      if (!tr() || tr().readyState !== 'live') {
+        asking = asking || gum({ audio: { deviceId: S.mic || undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).finally(() => { asking = null });
+        base = await asking; tr().stop = () => { };   // the old listen() stops it after every sentence
       }
-      status();
+      tr().enabled = true; return base;
+    };
+    micRest = () => { const t = tr(); if (!t) return; t.enabled = false; clearTimeout(restT); restT = setTimeout(() => { MediaStreamTrack.prototype.stop.call(t); if (tr() === t) base = null }, 600000) };
+  }
+  async function phoneAudio() {   // true = the sound goes to and comes from the engine
+    if (!node) {
+      try {
+        ctx = ctx || new AudioContext(); if (ctx.state !== 'running') ctx.resume();
+        await ctx.audioWorklet.addModule('hud-phone-audio.js');
+        if (!node) {
+          node = new AudioWorkletNode(ctx, 'jv-phone', { outputChannelCount: [1] });
+          node.port.onmessage = e => { if (on && active() && ws && ws.readyState === 1) ws.send(e.data) };
+          pMic = ctx.createAnalyser(); pMic.fftSize = 1024; pOut = ctx.createAnalyser(); pOut.fftSize = 1024;
+          node.connect(pOut); pOut.connect(ctx.destination);
+        }
+      } catch (e) { noLive = true; node = null; add('sys', 'LIVE VOICE NOT POSSIBLE HERE: ' + e.message); return false }
     }
-    setTimeout(poll, online ? 5000 : 3000);
+    if (ctx.state !== 'running') ctx.resume();
+    const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (!micSrc || micSrc.mediaStream !== st) { if (micSrc) micSrc.disconnect(); micSrc = ctx.createMediaStreamSource(st); micSrc.connect(pMic); micSrc.connect(node) }
+    return true;
   }
-  if (REMOTE) {
-    const useQ = () => S.qv && online;
-    window.jvTtsCushion = () => useQ() ? 0.6 : 0;
-    window.jvTtsFetch = (url, o) => !useQ() ? fetch(url, o) : fetch(HTTP + '/tts', o).then(r => r.ok ? r : fetch(url, o), e => { if (o.signal && o.signal.aborted) throw e; return fetch(url, o) });   // live voice not there: the old voice speaks
-  }
+  if (REMOTE) document.addEventListener('visibilitychange', () => {   // iOS stops sound and socket in the background
+    if (document.hidden) return;
+    if (ctx && ctx.state !== 'running') ctx.resume();
+    if (on && micSrc && active()) window.listen();
+  });
 
   /* ---- connection ---- */
   function connect() {
     try { ws = new WebSocket(URL_WS) } catch (e) { setTimeout(connect, 3000); return }
     ws.onopen = () => { online = true; try { localStorage.setItem('jvQvSeen', '1') } catch (e) { } status() };
-    ws.onclose = () => { online = false; ws = null; status(); const open = [...waits.values()]; waits.clear(); open.forEach(w => w(true)); setTimeout(connect, 3000) };
+    ws.onclose = () => { online = false; ws = null; status(); const open = [...waits.values()]; waits.clear(); open.forEach(w => w(true)); toNode('flush'); setTimeout(connect, REMOTE ? 1500 : 3000) };
     ws.onerror = () => { };
-    ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data) } catch (e) { return } on_(m) };
+    ws.binaryType = 'arraybuffer';
+    ws.onmessage = ev => { if (typeof ev.data !== 'string') { if (active()) toNode(ev.data); return } let m; try { m = JSON.parse(ev.data) } catch (e) { return } on_(m) };
   }
   function on_(m) {
     if (m.type === 'lvl') { lvlM = m.mic; lvlO = m.out; return }
-    if (m.type === 'hello') { if (m.voices && m.voices.length) voices = m.voices; styles = m.styles || styles; fillVoices(); lastSent = ''; sentVoice = ''; pushSettings(true); if (S.qv && on) tx({ type: 'on' }); status(); return }
+    if (m.type === 'hello') { if (m.voices && m.voices.length) voices = m.voices; styles = m.styles || styles; fillVoices(); lastSent = ''; sentVoice = ''; pushSettings(true); if (S.qv && on) { if (!REMOTE) tx({ type: 'on' }); else if (micSrc) window.listen() } status(); return }
+    if (m.type === 'flush' || m.type === 'pause' || m.type === 'play') { toNode(m.type); return }
     if (m.type === 'voices') { voices = m.voices || voices; fillVoices(); status(); return }
     if (m.type === 'voice') { vstat = m.ok === false ? 'VOICE ERROR: ' + m.msg : m.ok ? '' : 'LOADING VOICE...'; status(); return }
     if (!active()) return;
@@ -87,23 +112,28 @@
   /* ---- overrides: listen + speak ---- */
   window.listen = async function () {
     if (!active()) return origListen.apply(this, arguments);
-    micAn = fMic; outAn = fOut; state = 'listening'; tx({ type: 'on' });
+    if (REMOTE) {
+      try { if (!await phoneAudio()) return origListen.apply(this, arguments) } catch (e) { add('sys', 'Microphone error: ' + e.message); on = false; state = 'idle'; return }
+      if (!on) { micRest(); return }
+      if (busy) { tx({ type: 'on' }); return }   // connected again in the middle of an answer
+    }
+    micAn = pMic || fMic; outAn = pOut || fOut; state = 'listening'; tx({ type: 'on' });
   };
   window.speak = async function (t) {
-    if (!active()) return origSpeak.apply(this, arguments);
+    if (!active() || (REMOTE && !micSrc)) return origSpeak.apply(this, arguments);
     if (!on) return;
     let x = (typeof spokenTemp === 'function' ? spokenTemp(t) : t).replace(/\[([^\]]*)\]\(\s*[^)\s]*\)/g, '$1').replace(/(?:https?:\/\/|www\.)\S+/gi, '')
       .replace(/[*#`_>~]/g, '').replace(/\s+/g, ' ').replace(/(\d+\s?%\s*confidence)\s*,/gi, '$1').replace(/\s*\bSources?:.*$/i, '').trim();
     if (!x) return;
     const lang = window.jvSpeakLang ? window.jvSpeakLang(x) : 'en', id = ++sid;
-    outAn = fOut; interrupted = false;
-    playing = { stop() { tx({ type: 'stop' }) } };
+    outAn = pOut || fOut; interrupted = false;
+    playing = { stop() { toNode('flush'); tx({ type: 'stop' }) } };
     const done = new Promise(r => { waits.set(id, r); setTimeout(() => { if (waits.delete(id)) r(false) }, 180000) });
     tx({ type: 'say', id, text: x, lang });
     const intr = await done; playing = null;
     if (intr) { interrupted = true; add('sys', '(interrupted)') }
   };
-  setInterval(() => { if (wasOn && !on && online) tx({ type: 'off' }); wasOn = on }, 200);   // ring / F6 turned the voice off
+  setInterval(() => { if (wasOn && !on) { if (online) tx({ type: 'off' }); toNode('flush'); micRest() } wasOn = on }, 200);   // ring / F6 turned the voice off
 
   /* ---- settings panel: VOICE ENGINE box ---- */
   const css = '#jvQv select,#jvQv input[type=text]{background:#061520;color:rgb(60,190,235);border:1px solid rgba(60,190,235,.35);font:inherit;font-size:11px;padding:3px 5px;width:100%;box-sizing:border-box}#jvQvSt{font-size:10px;letter-spacing:1px;margin:-2px 0 6px 162px}#jvQvSt.ok{color:#8fe6b8}#jvQvSt.bad{color:#ff9a3d}';
@@ -185,7 +215,8 @@
       if (s.dataset.k !== 'qv') return set(s.dataset.k, b.dataset.v);
       set('qv', b.dataset.v === 'true');
       const fl = document.getElementById('jvFly'); if (S.qv && fl && !fl.classList.contains('hide')) document.getElementById('jvCb').click();
-      if (on && !REMOTE) { if (S.qv && online) { micAn = fMic; tx({ type: 'on' }); state = 'listening' } else { tx({ type: 'off' }) } }
+      if (REMOTE) { if (on && !S.qv && micSrc) { tx({ type: 'off' }); toNode('flush'); window.listen() } }   // to the live voice: the next listen() takes it
+      else if (on) { if (S.qv && online) { micAn = fMic; tx({ type: 'on' }); state = 'listening' } else { tx({ type: 'off' }) } }
     }));
     function sync() {
       r.value = Math.round(S.qv_temp * 100); r.nextElementSibling.textContent = (+S.qv_temp).toFixed(2);
@@ -196,5 +227,5 @@
     return true;
   }
   (function tryBuild(n) { if (!build() && n < 50) setTimeout(() => tryBuild(n + 1), 200) })(0);
-  if (REMOTE) poll(); else connect();
+  connect();
 })();
