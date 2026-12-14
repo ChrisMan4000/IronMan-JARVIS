@@ -37,20 +37,20 @@
   let micRest = () => { };
   if (REMOTE && navigator.mediaDevices) {
     /* iOS forgets the permission of a Home Screen app when the app closes, and asks again when no microphone was open for a while.
-       So one microphone stays open while JARVIS is open: muted when the voice is off, given back after 10 minutes. */
+       So the page asks once at the start and keeps that microphone while it is open, muted when the voice is off. */
     const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    let base = null, asking = null, restT = 0;
+    let base = null, asking = null;
     const tr = () => base && base.getAudioTracks()[0];
     navigator.mediaDevices.getUserMedia = async c => {
       if (!c || !c.audio || c.video) return gum(c);
-      clearTimeout(restT);
       if (!tr() || tr().readyState !== 'live') {
         asking = asking || gum({ audio: { deviceId: S.mic || undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).finally(() => { asking = null });
         base = await asking; tr().stop = () => { };   // the old listen() stops it after every sentence
       }
       tr().enabled = true; return base;
     };
-    micRest = () => { const t = tr(); if (!t) return; t.enabled = false; clearTimeout(restT); restT = setTimeout(() => { MediaStreamTrack.prototype.stop.call(t); if (tr() === t) base = null }, 600000) };
+    micRest = () => { const t = tr(); if (t) t.enabled = false };
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(() => { if (!on) micRest() }, () => { /* refused: asked again when the voice is switched on */ });
   }
   async function phoneAudio() {   // true = the sound goes to and comes from the engine
     if (!node) {

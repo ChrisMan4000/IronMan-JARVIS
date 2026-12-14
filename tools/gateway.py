@@ -7,6 +7,7 @@ password login, to the services that stay on 127.0.0.1:
   /voice/*   -> live voice engine 127.0.0.1:8767 (optional; path prefix removed);
                 /voice/phone is a WebSocket: the phone's microphone and the live voice
   /v1 /health /api -> Jarvis server 8000
+  /<name>/*  -> a local dashboard listed in apps.json {"name": port} (optional)
   everything else  -> Vite 5173 (page and hud.html)
 The gateway is the trust boundary: it sets the Host / Origin headers the helper
 expects. Set the password with:  python tools\\gateway.py --set-password
@@ -22,6 +23,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -51,6 +53,11 @@ GATEWAY_DIR = Path(
     os.environ.get("JARVIS_GATEWAY_DIR") or (Path.home() / ".openjarvis" / "gateway")
 )
 AUTH_FILE = GATEWAY_DIR / "auth.json"
+# Local dashboards shown under /<name>/. The helper starts one with /<name>?phone=1.
+APPS_FILE = GATEWAY_DIR / "apps.json"
+APP_START_SECONDS = 20  # do not start the same dashboard again within this time
+# Their pages ask for /api/... at the root, which is the Jarvis server here.
+APP_ROOT_PATHS = re.compile(rb"""(["'`(])/(?=api/|vendor/|favicon\.ico)""")
 COOKIE = "jarvis_gw"
 SECONDS_PER_DAY = 24 * 60 * 60
 SESSION_SECONDS = 30 * SECONDS_PER_DAY  # a login lasts 30 days
@@ -234,7 +241,7 @@ border:1px solid #19d3ff55;font-size:16px;margin-bottom:12px}
 button{width:100%;padding:12px;background:#19d3ff22;color:#19d3ff;border:1px solid #19d3ff;
 font-size:16px;letter-spacing:3px}
 p{color:#ff9a3d;font-size:13px;text-align:center;margin:0 0 12px}
-</style></head><body><form method="post" action="/login">
+</style></head><body><form method="post" action="">
 <h1>J.A.R.V.I.S.</h1>%MSG%
 <input type="password" name="pw" placeholder="password" autofocus autocomplete="current-password">
 <button type="submit">ENTER</button></form></body></html>"""
@@ -259,7 +266,11 @@ async def login(request: Request) -> Response:
         record_failure(ip)
         return login_page("Wrong password.", 401)
     record_success(ip)
-    resp = RedirectResponse("/hud.html", status_code=303)
+    wanted = request.query_params.get("next", "")
+    app_name = app_of(wanted)  # back to the dashboard that asked, never to another site
+    resp = RedirectResponse(
+        f"/{app_name[0]}/" if app_name else "/hud.html", status_code=303
+    )
     resp.set_cookie(
         COOKIE,
         make_cookie(auth),
@@ -279,6 +290,47 @@ async def logout(request: Request) -> Response:
 
 
 # ----------------------------------------------------------------------- forwarding
+def app_of(path: str) -> tuple[str, int] | None:
+    """(name, port) of the local dashboard this path belongs to."""
+    try:
+        apps = json.loads(APPS_FILE.read_text(encoding="utf-8"))
+        name = path.split("/")[1]
+        if re.fullmatch(r"[a-z0-9-]+", name) and name in apps:
+            return name, int(apps[name])
+    except (OSError, ValueError, TypeError, IndexError):
+        pass
+    return None
+
+
+_app_started: dict[str, float] = {}
+
+
+async def start_app(client: httpx.AsyncClient, name: str) -> None:
+    """Ask the helper to start a dashboard that does not run yet."""
+    now = time.time()
+    if now - _app_started.get(name, 0.0) < APP_START_SECONDS:
+        return
+    _app_started[name] = now
+    try:
+        await client.get(
+            f"{HELPER_URL}/{name}?phone=1",
+            headers={"host": "127.0.0.1:8765", "origin": VITE_URL},
+        )
+    except httpx.HTTPError:
+        pass  # the waiting page keeps trying
+
+
+def waiting_page(name: str) -> HTMLResponse:
+    return HTMLResponse(
+        '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<body style="margin:0;background:#02060b;color:#19d3ff;font:18px monospace;'
+        'display:flex;align-items:center;justify-content:center;min-height:100vh">'
+        f"STARTING {name.upper()}...",
+        status_code=503,
+    )
+
+
 def backend_for(path: str) -> tuple[str, str, dict[str, str]]:
     """(backend base url, path at the backend, headers the backend must see)."""
     if path == "/helper" or path.startswith("/helper/"):
@@ -301,6 +353,15 @@ def backend_for(path: str) -> tuple[str, str, dict[str, str]]:
         )
     if path.startswith("/v1") or path == "/health" or path.startswith("/api/"):
         return SERVER_URL, path, {"host": "localhost:8000"}
+    app_name = app_of(path)
+    if app_name:
+        name, port = app_name
+        own = f"127.0.0.1:{port}"
+        return (
+            f"http://{own}",
+            path[len(name) + 1 :] or "/",
+            {"host": own, "origin": f"http://{own}", "accept-encoding": "identity"},
+        )
     return VITE_URL, path, {"host": "localhost:5173"}
 
 
@@ -324,10 +385,17 @@ async def proxy(request: Request) -> Response:
         if request.url.path.startswith("/apple-touch-icon")
         else request.url.path
     )
+    app_name = app_of(path)
+    wants_page = request.method == "GET" and "text/html" in request.headers.get(
+        "accept", ""
+    )
     if not public and not authed(request):
-        if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
-            return RedirectResponse("/login", status_code=303)
+        if wants_page:
+            back = f"?next=/{app_name[0]}/" if app_name else ""
+            return RedirectResponse("/login" + back, status_code=303)
         return Response("login required", status_code=401)
+    if app_name and path == f"/{app_name[0]}":
+        return RedirectResponse(path + "/", status_code=303)
     base, backend_path, forced = backend_for(path)
     url = base + backend_path + (("?" + request.url.query) if request.url.query else "")
     body = None if request.method in ("GET", "HEAD") else request.stream()
@@ -341,10 +409,23 @@ async def proxy(request: Request) -> Response:
         )
         r = await client.send(req, stream=True)
     except httpx.HTTPError as e:
+        if app_name and wants_page:
+            await start_app(client, app_name[0])
+            return waiting_page(app_name[0])
         return Response("backend not reachable: " + type(e).__name__, status_code=502)
     out = {k: v for k, v in r.headers.items() if k.lower() not in HOP_BY_HOP_HEADERS}
     out["x-content-type-options"] = "nosniff"
     out["referrer-policy"] = "no-referrer"
+    if app_name and re.match(
+        r"text/(html|css|javascript)|application/javascript", out.get("content-type", "")
+    ):
+        text = await r.aread()
+        out.pop("content-length", None)
+        return Response(
+            APP_ROOT_PATHS.sub(rb"\1/" + app_name[0].encode() + b"/", text),
+            status_code=r.status_code,
+            headers=out,
+        )
     return StreamingResponse(
         r.aiter_raw(),
         status_code=r.status_code,

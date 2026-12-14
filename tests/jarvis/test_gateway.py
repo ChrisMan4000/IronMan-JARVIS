@@ -103,6 +103,51 @@ def test_public_icons_skip_the_login(gw):
     assert gw.post("/hud.webmanifest").status_code == 401  # only GET/HEAD are public
 
 
+def test_local_dashboard_behind_the_login(gw, monkeypatch, tmp_path):
+    apps = tmp_path / "apps.json"
+    apps.write_text('{"mydash": 9999, "../x": 1}', encoding="utf-8")
+    monkeypatch.setattr(gateway, "APPS_FILE", apps)
+    gateway._app_started.clear()
+    html = {"accept": "text/html"}
+    page = gw.get("/mydash/", headers=html, follow_redirects=False)
+    assert page.headers["location"] == "/login?next=/mydash/"
+    assert gw.get("/mydash/api/real").status_code == 401
+    ok = gw.post("/login?next=/mydash/", data={"pw": PASSWORD}, follow_redirects=False)
+    assert ok.headers["location"] == "/mydash/"
+    evil = gw.post(
+        "/login?next=//evil.example/", data={"pw": PASSWORD}, follow_redirects=False
+    )
+    assert evil.headers["location"] == "/hud.html"
+
+    seen, running = [], []
+
+    def backend(r):
+        seen.append((str(r.url), r.headers["host"], r.headers["origin"]))
+        if r.url.port == 9999 and not running:
+            raise httpx.ConnectError("off")
+        body = b"fetch('/api/real');x='/apix';y=\"a/api/b\""
+        return httpx.Response(
+            200, headers={"content-type": "text/javascript"}, stream=httpx.ByteStream(body)
+        )
+
+    gw.app.state.client = httpx.AsyncClient(transport=httpx.MockTransport(backend))
+    assert "STARTING MYDASH" in gw.get("/mydash/", headers=html).text
+    assert gw.get("/mydash/", headers=html).status_code == 503
+    assert gw.get("/mydash/a.js").status_code == 502
+    starts = [s for s in seen if "8765" in s[0]]
+    assert starts == [
+        ("http://127.0.0.1:8765/mydash?phone=1", "127.0.0.1:8765", gateway.VITE_URL)
+    ]
+    running.append(1)
+    js = gw.get("/mydash/a.js")
+    assert js.text == "fetch('/mydash/api/real');x='/apix';y=\"a/api/b\""
+    assert seen[-1] == (
+        "http://127.0.0.1:9999/a.js",
+        "127.0.0.1:9999",
+        "http://127.0.0.1:9999",
+    )
+
+
 @pytest.mark.parametrize(
     "path, base, backend_path",
     [
