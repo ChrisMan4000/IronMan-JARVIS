@@ -184,7 +184,7 @@
     const sec = document.createElement('div'); sec.id = 'jvQv';
     sec.innerHTML = row('VOICE', '<select data-k="qv_voice" id="jvQvVoice"><option value="jarvis">JARVIS</option></select>') +
       '<div id="jvQvStyleRow">' + row('STYLE', '<select data-k="qv_style" id="jvQvStyle"><option value="neutral">NEUTRAL</option></select>') + '</div><div class="jvhint" id="jvQvStyleNo">Clip voices keep the style of their recording</div>' +
-      row('ADD VOICE', '<div class="jvseg"><button id="jvQvUp">UPLOAD AUDIO</button></div><input type="file" id="jvQvFile" accept="audio/*,.wav,.mp3,.flac,.ogg" style="display:none">') + '<div class="jvhint" id="jvQvUpH">10-20 s of one person talking, no music · becomes a clone voice</div>' +
+      row('ADD VOICE', '<div class="jvseg"><button id="jvQvUp">UPLOAD AUDIO</button></div><input type="file" id="jvQvFile" accept="audio/*,.wav,.mp3,.flac,.ogg" style="display:none">') + '<div class="jvhint" id="jvQvUpH">10-20 s of one person talking, no music · becomes a clone voice · <a href="https://movie-sounds.org/" target="_blank" rel="noopener" style="color:inherit">actors voice</a> · <a href="https://katana.video/cleanup-audio" target="_blank" rel="noopener" style="color:inherit">cleanup</a></div>' +
       '<div id="jvQvCustom">' + row('OWN STYLE', '<input type="text" id="jvQvText" maxlength="200" placeholder="e.g. sports commentator">') + '</div>' +
       row('EXPRESSIVENESS', '<input type="range" data-k="qv_temp" data-f="d" min="30" max="130" id="jvQvTemp">') + hint('0.9 = natural · new voice or style loads once (10-30 s)') +
       '<div class="jvrow" id="jvQvMoreB" style="cursor:pointer"><label>MORE</label><span></span><span class="val">&#9656;</span></div>' +

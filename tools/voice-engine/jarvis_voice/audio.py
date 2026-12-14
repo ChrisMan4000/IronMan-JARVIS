@@ -8,6 +8,7 @@ import numpy as np
 
 MIC_SR, FRAME = 16000, 512
 OUT_SR = 24000
+CUSHION_S = 1.2     # audio collected before he starts talking, so a short GPU jam (LLM busy) is not heard as a hole
 
 
 def _dev(name):
@@ -72,6 +73,9 @@ class Player:
         self.played_text = []     # texts fully or partly played this generation
         self.out_hist = deque(maxlen=400)   # (time, rms) of what went to the speaker
         self.paused = False
+        self.hold = True          # collecting the cushion, nothing plays yet
+        self.complete = False     # all audio of this answer is queued: nothing more to wait for
+        self.gaps = 0             # times the speaker ran dry in this answer
         self.gain = 1.0
         self.sr, self.ch = OUT_SR, 1
         if real:
@@ -112,8 +116,15 @@ class Player:
             self.q.clear()
             self.pos = 0
             self.paused = False
+            self.hold, self.complete, self.gaps = True, False, 0
         self.level = 0.0
         self.last_out = 0.0
+
+    def finish(self, gen):
+        """The answer is fully queued: play the rest without waiting for a cushion."""
+        with self.lock:
+            if gen == self.gen:
+                self.complete = True
 
     def busy(self):
         with self.lock:
@@ -123,7 +134,9 @@ class Player:
         out = np.zeros(n, dtype=np.float32)
         i = 0
         with self.lock:
-            while i < n and self.q and not self.paused:
+            if self.hold and (self.complete or sum(len(p) for p, _ in self.q) >= CUSHION_S * self.sr):
+                self.hold = False
+            while i < n and self.q and not self.paused and not self.hold:
                 pcm, text = self.q[0]
                 if self.pos == 0 and text:
                     self.played_text.append(text)
@@ -134,6 +147,9 @@ class Player:
                 if self.pos >= len(pcm):
                     self.q.popleft()
                     self.pos = 0
+            if not self.q and not self.hold and not self.complete:
+                self.hold = True          # ran dry: refill once instead of stuttering chunk by chunk
+                self.gaps += 1
         if i:
             self.last_out = time.monotonic()
             out *= self.gain

@@ -266,3 +266,30 @@ async def test_thanks_stops_without_answer():
     await e.start_turn(text="Thanks!")
     assert e.llm.calls == calls and e.state == State.LISTENING and not p.q
     d.cancel()
+
+
+def test_cushion_then_one_refill_instead_of_stutter():
+    from jarvis_voice.audio import CUSHION_S, OUT_SR
+    p = Player(real=False)
+    p.stop(1)
+    half = np.full(int(OUT_SR * CUSHION_S / 2) + 1, 0.1, np.float32)
+    p.play(1, half, OUT_SR)
+    assert not p.pull(480).any()                 # too little yet: wait
+    p.play(1, half, OUT_SR)
+    assert p.pull(480).all()                     # cushion full: talk
+    p.pull(len(half) * 2)                        # runs dry in the middle of the answer
+    assert p.gaps == 1
+    p.play(1, half, OUT_SR)
+    assert not p.pull(480).any()                 # refill first
+    p.finish(1)
+    assert p.pull(480).all()                     # answer complete: play the rest at once
+    p.pull(len(half))
+    assert p.gaps == 1                           # the normal end is not a gap
+
+
+def test_short_answer_does_not_wait_for_cushion():
+    p = Player(real=False)
+    p.stop(1)
+    p.play(1, np.full(2400, 0.1, np.float32), 24000)
+    p.finish(1)
+    assert p.pull(480).all()

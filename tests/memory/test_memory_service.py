@@ -6,6 +6,8 @@ import threading
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from openjarvis.core.config import StorageConfig
 from openjarvis.core.events import EventBus
 from openjarvis.memory.service import (
@@ -281,6 +283,22 @@ def test_completed_exchange_event_extracts_and_stores(tmp_path):
         )
         assert _wait_until(lambda: svc.fact_count() == 1)
         assert extractor.calls == [("I like jazz", "Noted.")]
+    finally:
+        svc.stop()
+
+
+@pytest.mark.parametrize("follow, used", [(True, "qwen"), (False, "gemma")])
+def test_extraction_uses_the_model_that_answered(tmp_path, follow, used):
+    """A model switch must not bring the server's start model back."""
+    bus = EventBus()
+    extractor = FakeExtractor(["User likes jazz"])
+    extractor._model = "gemma"
+    svc = _service(tmp_path, extractor, event_bus=bus, follow_chat_model=follow)
+    svc.start()
+    try:
+        publish_completed_exchange(bus, "I like jazz", "Noted.", model="qwen")
+        assert _wait_until(lambda: svc.fact_count() == 1)
+        assert extractor._model == used
     finally:
         svc.stop()
 

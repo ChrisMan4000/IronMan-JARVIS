@@ -66,9 +66,14 @@ def all_voices(cfg):
     return vs
 
 
+def log(*a):
+    """With time, written at once (stdout goes to ~/.openjarvis/logs/voice-8767.out.log)."""
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
 class HudEngine(Engine):
     def __init__(self, cfg, mic, player, vad, stt, tts, pool, send):
-        super().__init__(cfg, mic, player, vad, stt, None, tts, log=print, tts_pool=pool)
+        super().__init__(cfg, mic, player, vad, stt, None, tts, log=log, tts_pool=pool)
         self.send = send
         self.listening = False
         self.say_id = None

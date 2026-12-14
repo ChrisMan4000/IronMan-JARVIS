@@ -51,11 +51,15 @@ class MemoryService:
         event_bus: EventBus | None = None,
         scanner: Any = None,
         max_queue: int = 256,
+        follow_chat_model: bool = False,
     ) -> None:
         self._store = store
         self._extractor = extractor
         self._event_bus = event_bus
         self._scanner = scanner
+        # True = extract with the model that answered the exchange, so a model
+        # switch in the HUD never makes LM Studio load the old one again.
+        self._follow_chat_model = follow_chat_model
         self._subscribed = False
         self._queue: "queue.Queue[Any]" = queue.Queue(maxsize=max(1, max_queue))
         self._thread: Optional[threading.Thread] = None
@@ -99,7 +103,9 @@ class MemoryService:
 
     # -- submission ---------------------------------------------------------
 
-    def submit(self, user_text: str, assistant_text: str = "") -> bool:
+    def submit(
+        self, user_text: str, assistant_text: str = "", model: str = ""
+    ) -> bool:
         """Queue an exchange for extraction. Non-blocking; never raises.
 
         Returns True if the job was enqueued, False if the service is not
@@ -111,7 +117,7 @@ class MemoryService:
         if not user_text or not user_text.strip():
             return False
         try:
-            self._queue.put_nowait((user_text, assistant_text))
+            self._queue.put_nowait((user_text, assistant_text, model))
             return True
         except queue.Full:
             logger.debug("Memory service queue full; dropping exchange")
@@ -143,6 +149,7 @@ class MemoryService:
         self.submit(
             str(data.get("user_text", "") or ""),
             str(data.get("assistant_text", "") or ""),
+            str(data.get("model", "") or ""),
         )
 
     # -- worker -------------------------------------------------------------
@@ -211,7 +218,9 @@ class MemoryService:
         return name in _BLOCKING_THREAT_LEVELS
 
     def _process(self, job: Any) -> None:
-        user_text, assistant_text = job
+        user_text, assistant_text, model = (*job, "")[:3]
+        if model and self._follow_chat_model:
+            self._extractor._model = model  # only this worker thread uses it
         # Scan BEFORE extraction so an overt injection attempt never reaches the
         # extraction model or the store at all.
         if self._blocks_exchange(self._scan(f"{user_text}\n{assistant_text}")):
@@ -332,7 +341,8 @@ def build_memory_service(
     if engine is None:
         return None
 
-    model = getattr(mem, "extraction_model", "") or default_model
+    pinned = getattr(mem, "extraction_model", "")
+    model = pinned or default_model
     if not model:
         logger.debug("Memory service disabled: no extraction model available")
         return None
@@ -344,7 +354,11 @@ def build_memory_service(
     )
     extractor = FactExtractor(engine, model)
     return MemoryService(
-        store, extractor, event_bus=event_bus, scanner=_build_scanner()
+        store,
+        extractor,
+        event_bus=event_bus,
+        scanner=_build_scanner(),
+        follow_chat_model=not pinned,
     )
 
 
@@ -368,6 +382,7 @@ def publish_completed_exchange(
     assistant_text: str = "",
     *,
     source: str = "",
+    model: str = "",
 ) -> bool:
     """Publish a completed chat exchange for lifecycle subscribers."""
     if bus is None or not user_text or not user_text.strip():
@@ -378,6 +393,7 @@ def publish_completed_exchange(
             "user_text": user_text,
             "assistant_text": assistant_text or "",
             "source": source,
+            "model": model,
         },
     )
     return True

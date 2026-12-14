@@ -151,7 +151,8 @@ function info(m,sp,ix,d,i){const D=S.j.daily,vals=ix.map(k=>sp.a[k]).filter(v=>v
  case 'pres':{const k=i!=null?ix.indexOf(i):-1,p3=k>=3?sp.a[ix[k-3]]:null,tr=(a,z)=>a==null||z==null?'--':(z-a>1?'RISING':z-a<-1?'FALLING':'STEADY');
   V=has?sp.fmt(sp.a[i]):sp.fmt(avg(vals));Sb=has?tr(p3,sp.a[i]):'DAY AVERAGE';sum=vals.length?'FROM '+sp.fmt(vals[0])+' TO '+sp.fmt(vals[vals.length-1])+D3+tr(vals[0],vals[vals.length-1]):'';break}
  default:V=has?sp.fmt(sp.a[i]):r(D.temperature_2m_max[d])+'°';Sb=WM(has?H.weather_code[i]:D.weather_code[d]);Tt='H:'+r(D.temperature_2m_max[d])+'°  L:'+r(D.temperature_2m_min[d])+'°';
-  sum='THE ACTUAL TEMPERATURE.'+D3+'RAIN CHANCE '+r(D.precipitation_probability_max[d])+'%'}
+  const sw=c=>(c>=71&&c<=77)||c==85||c==86,wet=ix.map(k=>H.weather_code[k]).filter(c=>c>=51),sh=wet.filter(sw).length;
+  sum='THE ACTUAL TEMPERATURE.'+D3+(!sh?'RAIN':sh===wet.length?'SNOW':'SNOW/RAIN')+' CHANCE '+r(D.precipitation_probability_max[d])+'%'}
  return{V,Sb,Tt,sum}}
 
 function days(){const key=S.t+'|'+S.day;if(S.dk===key)return;S.dk=key;const D=S.j.daily,bx=$('wxDays'),td=now().day;bx.textContent='';

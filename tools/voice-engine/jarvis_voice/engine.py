@@ -279,8 +279,11 @@ class Engine:
                 break
             if not await self._synth_play(gen, piece, lang, st):
                 return                       # stale: interrupted
+        self.player.finish(gen)
         while self.player.busy() and gen == self.gen:
             await asyncio.sleep(0.03)
+        if gen == self.gen and self.player.gaps:
+            self.log(f"  voice ran dry {self.player.gaps}x in this answer (GPU busy)")
 
     def _stamp(self, st, t):
         if "tts_first_ms" not in st:
