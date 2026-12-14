@@ -33,10 +33,10 @@ el.innerHTML='<div class="days" id="wxDays"></div><div class="dl" id="wxDL"></di
 document.body.append(el);
 const $=id=>el.querySelector('#'+id);
 const mb=$('wxMB'),mn=$('wxMN');
-try{const m=localStorage.getItem('jvWxMet');if(m&&MET.some(x=>x[0]===m))S.met=m}catch(e){}
+{const m=window.HUDS&&HUDS.wx_met;if(m&&MET.some(x=>x[0]===m))S.met=m}
 function menu(){mn.textContent='';MET.forEach(([k,n])=>{const o=document.createElement('div');if(k===S.met)o.className='on';o.textContent=n;
  if(k==='cond'){const s=document.createElement('small');s.textContent='TEMPERATURE · FEELS LIKE';o.append(s)}
- o.onclick=ev=>{ev.stopPropagation();S.met=k;S.hov=null;mn.style.display='none';try{localStorage.setItem('jvWxMet',k)}catch(e){}render()};mn.append(o)})}
+ o.onclick=ev=>{ev.stopPropagation();S.met=k;S.hov=null;mn.style.display='none';if(window.jvHudSet)jvHudSet('wx_met',k);render()};mn.append(o)})}
 mb.onclick=ev=>{ev.stopPropagation();menu();mn.style.display=mn.style.display==='block'?'none':'block'};
 el.addEventListener('click',()=>{mn.style.display='none'});
 el.querySelectorAll('#wxSeg div').forEach(d=>d.onclick=()=>{S.feels=d.dataset.f==='1';S.hov=null;render()});

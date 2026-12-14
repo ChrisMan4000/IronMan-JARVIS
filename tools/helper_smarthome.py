@@ -18,6 +18,8 @@ import json
 import os
 import re
 import socket
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,7 @@ try:  # Windows only: the user's saved environment variables
 except ImportError:
     winreg = None
 
+REPO = Path(__file__).resolve().parents[1]
 HOME = Path.home() / ".openjarvis"
 OTHER = HOME / "other-devices.json"
 ENV = {"hue": "HUE_BRIDGE_IP", "sonos": "SONOS_IP"}
@@ -92,6 +95,23 @@ def _save_ip(device: str, ip: str) -> dict:
     return {"ok": True, "text": "SAVED. Hue works at once; restart Jarvis for Sonos." if device == "sonos" else "SAVED."}
 
 
+def open_window(script: str, *args: str) -> dict:
+    """Run tools/<script> in its own PowerShell window on this PC. For setups that ask for
+    a password: it is typed only there, never in the HUD. Callers pass fixed names only."""
+    if os.name != "nt":
+        return {"ok": False, "text": "this setup needs Windows"}
+    parts = [sys.executable, str(REPO / "tools" / script), *args]
+    command = "& " + " ".join("'" + p.replace("'", "''") + "'" for p in parts)
+    show = subprocess.STARTUPINFO()
+    show.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    show.wShowWindow = 1  # the helper itself runs hidden, this window must not
+    subprocess.Popen(  # noqa: S603 - fixed local script, HUD requests only
+        ["powershell.exe", "-NoProfile", "-NoExit", "-Command", command],
+        cwd=REPO, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=show, close_fds=True,
+    )
+    return {"ok": True, "keep": True, "text": "A WINDOW OPENED ON THE PC. FINISH THERE, THEN OPEN THIS MENU AGAIN."}
+
+
 def _hue() -> dict:
     ip = _env("HUE_BRIDGE_IP")
     key = (HOME / "hue-key.txt").is_file()
@@ -130,8 +150,8 @@ def _oxxify() -> dict:
     state = "ok" if cfg else ("warn" if ip else "off")
     detail = "Set up" if cfg else ("Address known, password step missing" if ip else "Not set up")
     return {"id": "oxxify", "label": "OXXIFY VENTILATION", "state": state, "detail": detail,
-            "ip": ip, "editable": False, "test": False,
-            "hint": "Setup asks for the unit password, so run it in PowerShell: uv run --no-sync python tools\\oxxify.py setup"}
+            "ip": ip, "editable": False, "test": False, "actions": [{"id": "setup", "label": "SET UP"}],
+            "hint": "SET UP finds the unit and asks for its password in a window on the PC."}
 
 
 def _tado() -> dict:
@@ -187,6 +207,8 @@ def _handle(q: dict[str, str]) -> dict:
     if act == "test":
         return _test(dev)
     if act == "run":
+        if dev == "oxxify" and q.get("do") == "setup":
+            return open_window("oxxify.py", "setup")
         mod = EXTRA.get(dev)
         return mod["run"](q.get("do", "")[:12]) if mod and "run" in mod else {"ok": False, "text": "unknown action"}
     if act == "other_add":

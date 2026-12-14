@@ -1,5 +1,7 @@
+import { readFileSync } from 'fs';
+import { homedir } from 'os';
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -13,6 +15,30 @@ const apiTarget = process.env.OPENJARVIS_VITE_PROXY_TARGET
   || process.env.VITE_API_URL
   || 'http://localhost:8000';
 
+// The HUD page opens before the Jarvis server (8000) is up. This hands it the saved settings
+// straight from the file, so every setting is right from the first frame after a restart.
+// Read only; saving goes through /v1/speech/hud-settings.
+function hudSavedSettings(): Plugin {
+  return {
+    name: 'hud-saved-settings',
+    configureServer(server) {
+      server.middlewares.use('/hud-saved.json', (_req, res) => {
+        let body = '{}';
+        try {
+          const text = readFileSync(path.join(homedir(), '.openjarvis', 'hud-settings.json'), 'utf8').replace(/^\uFEFF/, '');
+          JSON.parse(text);
+          body = text;
+        } catch {
+          // no file yet, or unreadable: the page uses its defaults
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(body);
+      });
+    },
+  };
+}
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -20,6 +46,7 @@ export default defineConfig({
     },
   },
   plugins: [
+    hudSavedSettings(),
     react(),
     tailwindcss(),
     VitePWA({

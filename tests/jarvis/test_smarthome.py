@@ -46,3 +46,11 @@ def test_a_broken_extra_card_does_not_hide_the_others(monkeypatch: pytest.Monkey
     monkeypatch.setattr(sh, "EXTRA", {"robot": {"status": broken}})
     cards = sh._handle({"action": "status"})["devices"]
     assert len(cards) == 5 and "secret" not in cards[-1]["detail"]
+
+
+def test_oxxify_setup_opens_its_own_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[tuple[str, ...]] = []
+    monkeypatch.setattr(sh, "open_window", lambda *a: opened.append(a) or {"ok": True})
+    assert sh._handle({"action": "run", "device": "oxxify", "do": "setup"})["ok"]
+    assert not sh._handle({"action": "run", "device": "oxxify", "do": "calc.exe"})["ok"]
+    assert opened == [("oxxify.py", "setup")]

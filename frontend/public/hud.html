@@ -32,7 +32,7 @@ html.phn #mlist{position:fixed !important;left:50% !important;top:118px !importa
 html.phn #log,html.phn #bar{animation:phnIn 1s ease 2s both}
 html.phn body #hDel{left:auto !important;top:auto !important;right:calc(3vw + 6px) !important;bottom:calc(env(safe-area-inset-bottom,0px) + 64px + var(--log-h) - 32px) !important;animation:phnIn 1s ease 2s both}
 @keyframes phnIn{from{opacity:0}}
-</style><script>try{window.HUDS=JSON.parse(localStorage.getItem('jvHudS')||'{}')}catch(e){window.HUDS={}}</script><script src="hud-version.js"></script><script src="hud-shared.js"></script><script src="hud-brain.js"></script><script>if(innerWidth<=820&&innerHeight>innerWidth*1.05)document.documentElement.classList.add('phn')</script></head><body>
+</style><script>try{window.HUDS=JSON.parse(localStorage.getItem('jvHudS')||'{}')}catch(e){window.HUDS={}}/* the saved file wins; read before anything draws, because the server may still be starting and browsers can clear localStorage on exit */try{const x=new XMLHttpRequest();x.open('GET','hud-saved.json',false);x.send();const j=x.status===200?JSON.parse(x.responseText):null;if(j&&typeof j==='object')Object.assign(window.HUDS,j)}catch(e){}</script><script src="hud-version.js"></script><script src="hud-shared.js"></script><script src="hud-brain.js"></script><script>if(innerWidth<=820&&innerHeight>innerWidth*1.05)document.documentElement.classList.add('phn')</script></head><body>
 <canvas id="cv"></canvas><canvas id="pcv"></canvas><div id="log"></div>
 <div id="bar"><button id="tClip" title="Attach image or file"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.5l-8.5 8.5a5.5 5.5 0 01-7.8-7.8l9-9a3.7 3.7 0 015.2 5.2l-9 9a1.8 1.8 0 01-2.6-2.6l8.3-8.3"/></svg></button><span id="tChip"></span><input type="text" id="tIn" placeholder="Type a message..." autocomplete="off"><button id="tSend" title="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 20l18-8L3 4v6l12 2-12 2z"/></svg></button><button id="tMic" title="Two-way voice (F6). The wake word works too" aria-label="Voice"><svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="6" y="1" width="4" height="8"/><rect x="5" y="2" width="1" height="6"/><rect x="10" y="2" width="1" height="6"/><rect x="7" y="3" width="2" height="1" fill="#02060b" opacity=".45"/><rect x="7" y="5" width="2" height="1" fill="#02060b" opacity=".45"/><rect x="3" y="6" width="1" height="3"/><rect x="12" y="6" width="1" height="3"/><rect x="4" y="9" width="1" height="1"/><rect x="11" y="9" width="1" height="1"/><rect x="5" y="10" width="6" height="1"/><rect x="7" y="11" width="2" height="2"/><rect x="5" y="13" width="6" height="1"/></svg></button><input type="file" id="tFile" hidden accept="image/*,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css,.log,.yaml,.yml,.toml,.xml,.ps1,.sh"></div>
 <script src="hud-home.js" onerror="this.remove()"></script><script>
@@ -56,7 +56,8 @@ function trimLog(){while(log.childElementCount>400)log.removeChild(log.firstElem
 async function listen(){
   if(!on)return;
   try{ctx=ctx||new AudioContext();if(ctx.state==='suspended')await ctx.resume();
-    stream=await navigator.mediaDevices.getUserMedia({audio:(window.HUDS&&HUDS.mic)?{deviceId:HUDS.mic}:true});
+    const mopt=()=>({audio:(window.HUDS&&HUDS.mic)?{deviceId:HUDS.mic}:true});stream=await navigator.mediaDevices.getUserMedia(mopt());
+    if(window.jvMicFix&&await jvMicFix()){stream.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia(mopt())}
   }catch(e){add('sys','Microphone error: '+e.message);on=false;state='idle';return}
   micAn=ctx.createAnalyser();micAn.fftSize=1024;
   const src=ctx.createMediaStreamSource(stream);src.connect(micAn);
@@ -348,8 +349,8 @@ async function speak(t){
   if(interrupted)add('sys','(interrupted)');else await new Promise(r=>setTimeout(r,100));
 }
 cv.style.cursor='default';cv.onmousemove=ev=>{const rg=window.RING;cv.style.cursor=(rg&&Math.hypot(ev.clientX-rg.x,ev.clientY-rg.y)<=rg.r)?'pointer':'default'};
-cv.addEventListener('click',(ev)=>{const nb=window.NETBTN;if(nb&&ev.clientX>=nb.x&&ev.clientX<=nb.x+nb.w&&ev.clientY>=nb.y&&ev.clientY<=nb.y+nb.h){window.NETJ=!window.NETJ;try{localStorage.setItem('jvNetJ',window.NETJ?'1':'0')}catch(e){}}});
-try{window.NETJ=localStorage.getItem('jvNetJ')==='1'}catch(e){}
+cv.addEventListener('click',(ev)=>{const nb=window.NETBTN;if(nb&&ev.clientX>=nb.x&&ev.clientX<=nb.x+nb.w&&ev.clientY>=nb.y&&ev.clientY<=nb.y+nb.h){window.NETJ=!window.NETJ;if(window.jvHudSet)jvHudSet('net_j',window.NETJ)}});
+window.NETJ=!!(window.HUDS&&HUDS.net_j);
 cv.onclick=(ev)=>{const rg=window.RING;if(!rg||Math.hypot(ev.clientX-rg.x,ev.clientY-rg.y)>rg.r)return;
   if(on){on=false;if(rec&&rec.state==='recording')rec.stop();if(playing)try{playing.stop()}catch{/* already stopped */}state='idle'}
   else{on=true;ctx=ctx||new AudioContext();listen()}

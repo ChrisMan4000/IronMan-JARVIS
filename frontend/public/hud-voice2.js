@@ -8,6 +8,7 @@
   const S = window.HUDS = window.HUDS || {};
   const DEF = { qv: true, qv_voice: 'jarvis', qv_style: 'neutral', qv_style_text: '', qv_temp: 0.9, qv_speed: 'BAL', qv_sens: 'MED', qv_stop: 'thanks, thank you, danke, stop, stopp' };
   for (const k in DEF) if (S[k] === undefined) S[k] = DEF[k];
+  window.jvQvDef = DEF;   // RESET in the settings panel
   const URL_WS = 'ws://127.0.0.1:8767/ws';
   let ws = null, online = false, voices = [], styles = [], vstat = '', sid = 0, waits = new Map(), busy = false, queue = [], lvlM = 0, lvlO = 0, wasOn = false;
   const origListen = window.listen, origSpeak = window.speak;
@@ -82,10 +83,6 @@
 
   /* ---- settings panel: VOICE ENGINE box ---- */
   const css = '#jvQv select,#jvQv input[type=text]{background:#061520;color:rgb(60,190,235);border:1px solid rgba(60,190,235,.35);font:inherit;font-size:11px;padding:3px 5px;width:100%;box-sizing:border-box}#jvQvSt{font-size:10px;letter-spacing:1px;margin:-2px 0 6px 162px}#jvQvSt.ok{color:#8fe6b8}#jvQvSt.bad{color:#ff9a3d}';
-  function save() {
-    try { localStorage.setItem('jvHudS', JSON.stringify(S)) } catch (e) { }
-    fetch('/v1/speech/hud-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S) }).catch(() => { });
-  }
   function fillVoices() {
     const sel = document.getElementById('jvQvVoice'); if (!sel) return;
     const grp = { design: 'DESIGNED', custom: 'CHARACTERS (QWEN)', clone: 'YOUR CLIPS (CLONED)' };
@@ -134,14 +131,14 @@
     sec.innerHTML = row('VOICE', '<select data-k="qv_voice" id="jvQvVoice"><option value="jarvis">JARVIS</option></select>') +
       '<div id="jvQvStyleRow">' + row('STYLE', '<select data-k="qv_style" id="jvQvStyle"><option value="neutral">NEUTRAL</option></select>') + '</div><div class="jvhint" id="jvQvStyleNo">Clip voices keep the style of their recording</div>' +
       row('ADD VOICE', '<div class="jvseg"><button id="jvQvUp">UPLOAD AUDIO</button></div><input type="file" id="jvQvFile" accept="audio/*,.wav,.mp3,.flac,.ogg" style="display:none">') + '<div class="jvhint" id="jvQvUpH">10-20 s of one person talking, no music · becomes a clone voice</div>' +
-      '<div id="jvQvCustom">' + row('OWN STYLE', '<input type="text" id="jvQvText" placeholder="e.g. sports commentator">') + '</div>' +
+      '<div id="jvQvCustom">' + row('OWN STYLE', '<input type="text" id="jvQvText" maxlength="200" placeholder="e.g. sports commentator">') + '</div>' +
       row('EXPRESSIVENESS', '<input type="range" data-k="qv_temp" data-f="d" min="30" max="130" id="jvQvTemp">') + hint('0.9 = natural · new voice or style loads once (10-30 s)') +
       '<div class="jvrow" id="jvQvMoreB" style="cursor:pointer"><label>MORE</label><span></span><span class="val">&#9656;</span></div>' +
       '<div id="jvQvMore" style="display:none">' +
       row('START SPEED', seg('qv_speed', ['FAST', 'BAL', 'QUALITY'])) + row('INTERRUPT', seg('qv_sens', ['LOW', 'MED', 'HIGH'])) + hint('How easily your voice cuts him off') +
-      row('STOP WORDS', '<input type="text" id="jvQvStop">') + '</div>';
+      row('STOP WORDS', '<input type="text" maxlength="200" id="jvQvStop">') + '</div>';
     vsec.appendChild(top); if (volRow) vsec.appendChild(volRow); vsec.append(sec, cbg);
-    const set = (k, v, voice) => { S[k] = v; save(); status(); pushSettings(!!voice); sync() };
+    const set = (k, v, voice) => { window.jvHudSet(k, v); status(); pushSettings(!!voice); sync() };
     const mb = document.getElementById('jvQvMoreB'), mo = document.getElementById('jvQvMore');
     mb.onclick = () => { const o = mo.style.display === 'none'; mo.style.display = o ? '' : 'none'; mb.querySelector('.val').innerHTML = o ? '&#9662;' : '&#9656;' };
     document.getElementById('jvQvVoice').onchange = e => set('qv_voice', e.target.value, true);
@@ -170,7 +167,8 @@
       r.value = Math.round(S.qv_temp * 100); r.nextElementSibling.textContent = (+S.qv_temp).toFixed(2);
       vsec.querySelectorAll('.jvseg[data-k^="qv"]').forEach(s => s.querySelectorAll('button').forEach(b => b.classList.toggle('on', String(S[s.dataset.k]) === b.dataset.v)));
     }
-    sync(); fillVoices(); status();
+    window.jvQvSync = () => { tt.value = S.qv_style_text; sw.value = S.qv_stop; sync(); fillVoices(); status() };   // settings file read again, or RESET
+    window.jvQvSync();
     return true;
   }
   (function tryBuild(n) { if (!build() && n < 50) setTimeout(() => tryBuild(n + 1), 200) })(0);

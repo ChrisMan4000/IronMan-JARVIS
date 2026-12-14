@@ -1,26 +1,49 @@
-/* IronMan J.A.R.V.I.S. HUD settings panel (gear top left). Settings live in
-   window.HUDS, a copy in localStorage 'jvHudS' (read before the HUD starts) and the
-   real file ~/.openjarvis/hud-settings.json through /v1/speech/hud-settings. */
+/* IronMan J.A.R.V.I.S. HUD settings panel (gear top left). Settings live in window.HUDS
+   and in the real file ~/.openjarvis/hud-settings.json. hud.html reads that file before it
+   starts (hud-saved.json, served by Vite); saving goes through /v1/speech/hud-settings and
+   is retried until the server answers. localStorage 'jvHudS' is only a copy.
+   Every part of the HUD saves with jvHudSet(key, value). */
 (function () {
   'use strict';
   const DEF = { fps: 30, brain: 'HIGH', wear: true, compact: false, intro: true, voice: '', speed: 1, vol: 100,
-    exaggeration: 0.5, temperature: 0.6, wake: true, stt_language: 'auto', mic: '', tokens: false, conf: true,
+    exaggeration: 0.5, temperature: 0.6, wake: true, stt_language: 'auto', mic: '', mic_label: '', tokens: false, conf: true,
     reply_language: 'auto', tts_language: 'auto', tts_model: 'v3' };
   const S = window.HUDS = Object.assign({}, DEF, window.HUDS || {});
   const LANGS = { ar: 'Arabic', da: 'Danish', de: 'German', el: 'Greek', en: 'English', es: 'Spanish', fi: 'Finnish', fr: 'French',
     he: 'Hebrew', hi: 'Hindi', it: 'Italian', ja: 'Japanese', ko: 'Korean', ms: 'Malay', nl: 'Dutch', no: 'Norwegian', pl: 'Polish',
     pt: 'Portuguese', ru: 'Russian', sv: 'Swedish', sw: 'Swahili', tr: 'Turkish', zh: 'Chinese' };
   const NAME = c => LANGS[c] || ({ uk: 'Ukrainian', cs: 'Czech', ro: 'Romanian', hu: 'Hungarian', id: 'Indonesian', vi: 'Vietnamese', th: 'Thai', fa: 'Persian' })[c] || c;
-  let tSave = 0;
-  function save() {
-    try { localStorage.setItem('jvHudS', JSON.stringify(S)) } catch (e) { /* private mode */ }
-    clearTimeout(tSave);
-    tSave = setTimeout(() => {
-      fetch('/v1/speech/hud-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S) })
-        .then(r => flash(r.ok ? 'SAVED · KEPT AFTER RESTART' : 'NOT SAVED (server)')).catch(() => flash('NOT SAVED (server offline)'));
-    }, 300);
+  /* saving: read the file first, put only the changed keys on top, write it back. So a page that
+     started before the server, or a second open HUD, never overwrites the file with old values. */
+  const URL_S = '/v1/speech/hud-settings', RETRY = 3000;
+  const dirty = {};
+  let tSave = 0, running = false, again = false;
+  const local = () => { try { localStorage.setItem('jvHudS', JSON.stringify(S)) } catch (e) { /* private mode */ } };
+  const later = ms => { clearTimeout(tSave); tSave = setTimeout(syncFile, ms) };
+  const ok = r => { if (!r.ok) throw new Error('http ' + r.status); return r };
+  async function syncFile() {
+    if (running) { again = true; return }
+    running = true;
+    try {
+      const j = await fetch(URL_S, { cache: 'no-store' }).then(ok).then(r => r.json());
+      const empty = !j || typeof j !== 'object' || !Object.keys(j).length;
+      Object.assign(S, j, dirty); local(); sync(); apply('all');
+      const sent = Object.assign({}, dirty);
+      if (empty || Object.keys(sent).length) {
+        await fetch(URL_S, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S) }).then(ok);
+        for (const k in sent) if (dirty[k] === sent[k]) delete dirty[k];
+        flash('SAVED · KEPT AFTER RESTART');
+      }
+    } catch (e) {
+      if (Object.keys(dirty).length) flash('NOT SAVED YET · RETRYING', true);
+      later(RETRY);
+    }
+    running = false;
+    if (again) { again = false; later(0) }
   }
-  function flash(t) { const s = document.getElementById('jvsSaved'); if (s) { s.textContent = t; s.classList.add('on'); setTimeout(() => s.classList.remove('on'), 900) } }
+  function save(...keys) { keys.forEach(k => { dirty[k] = S[k] }); local(); later(300) }
+  window.jvHudSet = function (k, v) { S[k] = v; save(k) };
+  function flash(t, stay) { const s = document.getElementById('jvsSaved'); if (s) { s.textContent = t; s.classList.add('on'); if (!stay) setTimeout(() => s.classList.remove('on'), 900) } }
 
   /* ---------- hooks used by hud.html ---------- */
   const voiceLang = () => (window.jvAskLang && Date.now() - (window.jvAskT || 0) < 90000) ? window.jvAskLang : null;   // language of the last spoken question (90 s)
@@ -201,10 +224,16 @@
       }
       const bs = el('div', 'jvshb');
       if (d.test) bs.append(button('TEST', () => { say(c, 'TESTING...'); api('action=test&device=' + enc(d.id)).then(j => say(c, j.text || '')).catch(() => say(c, 'HELPER NOT REACHABLE')) }));
-      (d.actions || []).forEach(a => bs.append(button(a.label, () => {
-        if (a.id === 'tado_login') return tadoLogin(c);
-        say(c, '...'); api('action=run&device=' + enc(d.id) + '&do=' + enc(a.id)).then(j => { say(c, j.text || ''); setTimeout(refresh, 1500) }).catch(() => say(c, 'HELPER NOT REACHABLE'));
-      })));
+      (d.actions || []).forEach(a => {
+        let armed = 0;
+        const b = button(a.label, () => {
+          if (a.id === 'tado_login') return tadoLogin(c);
+          if (a.confirm && !armed) { b.textContent = a.confirm; armed = setTimeout(() => { armed = 0; b.textContent = a.label }, 4000); return }
+          clearTimeout(armed); armed = 0; b.textContent = a.label;
+          say(c, '...'); api('action=run&device=' + enc(d.id) + '&do=' + enc(a.id)).then(j => { say(c, j.text || ''); if (!j.keep) setTimeout(refresh, 1500) }).catch(() => say(c, 'HELPER NOT REACHABLE'));
+        });
+        bs.append(b);
+      });
       if (bs.children.length) c.append(bs);
       c.append(el('div', 'jvshmsg jvhint2', ''));
       if (d.hint) c.append(el('div', 'jvhint2', d.hint));
@@ -264,14 +293,15 @@
     const inCb = !!document.querySelector('#jvFly .jvv.sel'); document.getElementById('jvCb').classList.toggle('sel', inCb);
     const sel = document.querySelector('#jvFly .jvv.sel .jvvn'); document.getElementById('jvCbSub').textContent = inCb && sel ? 'Active: ' + sel.textContent : 'More voices · male and female';
   }
-  const set = (k, v) => { S[k] = v; save(); sync(); apply(k) };
+  const set = (k, v) => { S[k] = v; save(k); sync(); apply(k) };
   pn.querySelectorAll('input[type=range]').forEach(r => { r.oninput = () => { r.nextElementSibling.textContent = fmt(r) }; r.onchange = () => set(r.dataset.k, toVal(r)) });
   document.querySelectorAll('#jvSet .jvseg,#jvFly .jvseg').forEach(s => s.querySelectorAll('button').forEach(b => b.onclick = () => set(s.dataset.k, s.dataset.k === 'fps' ? +b.dataset.v : b.dataset.v)));
   pn.querySelectorAll('.jvtg').forEach(t => t.onclick = () => set(t.dataset.k, !S[t.dataset.k]));
-  document.querySelectorAll('#jvSet select,#jvFly select').forEach(s => s.onchange = () => set(s.dataset.k, s.value));
-  document.getElementById('jvReset').onclick = () => { Object.keys(S).forEach(k => delete S[k]); Object.assign(S, DEF); save(); sync(); apply('all') };
+  document.querySelectorAll('#jvSet select,#jvFly select').forEach(s => s.onchange = () => { if (s.dataset.k === 'mic') { S.mic_label = s.value ? s.selectedOptions[0].textContent : ''; save('mic_label') } set(s.dataset.k, s.value) });
+  document.getElementById('jvReset').onclick = () => { const d = Object.assign({}, DEF, window.jvQvDef); Object.assign(S, d); save(...Object.keys(d)); sync(); apply('all') };
   function apply(k) {
     if (k === 'tokens' && !S.tokens && document.getElementById('jvTok')) document.getElementById('jvTok').style.display = 'none';
+    if (k === 'all' && window.jvQvSync) window.jvQvSync();
     if (k === 'conf' || k === 'all') document.documentElement.classList.toggle('jvNoConf', S.conf === false);
   }
   const st2 = document.createElement('style'); st2.textContent = 'html.jvNoConf .jvConf{display:none}'; document.head.appendChild(st2);
@@ -291,18 +321,31 @@
     d.onclick = () => set('voice', v.id);
     return d;
   }
-  fetch('/v1/speech/voices').then(r => r.json()).then(j => {
-    const vs = j.voices || [], main = document.getElementById('jvMain'), cb = document.getElementById('jvCbList'), own = document.getElementById('jvOwn');
+  const loadVoices = () => fetch('/v1/speech/voices').then(ok).then(r => r.json()).then(j => {
+    const vs = j.voices || [], main = document.getElementById('jvMain'); main.textContent = '';
+    const cb = document.getElementById('jvCbList'), own = document.getElementById('jvOwn');
     vs.filter(v => v.group === 'main').forEach(v => main.appendChild(card(v)));
     vs.filter(v => v.group === 'chatterbox').forEach(v => cb.appendChild(card(v)));
     const o = vs.filter(v => v.group !== 'main' && v.group !== 'chatterbox');
     o.push({ id: 'default', label: 'BUILT-IN', desc: 'Chatterbox own voice', group: 'own', sample: true });
     if (o.length) { const h = document.createElement('h2'); h.textContent = 'OWN CLIPS'; h.style.margin = '10px 0 8px'; own.appendChild(h); o.forEach(v => own.appendChild(card(v))) }
     sync(); requestAnimationFrame(rugAll);
-  }).catch(() => { document.getElementById('jvMain').textContent = 'Voice list not available (server offline?)' });
+  }).catch(() => { document.getElementById('jvMain').textContent = 'Voice list: waiting for the server...'; setTimeout(loadVoices, RETRY) });
+  loadVoices();
+  /* a browser that clears site data gives every microphone a new id: find the saved one by its name again */
+  window.jvMicFix = async function () {
+    if (!S.mic || !S.mic_label) return false;
+    try {
+      const ds = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+      if (ds.some(d => d.deviceId === S.mic)) return false;
+      const m = ds.find(d => d.label && d.label === S.mic_label);
+      if (!m) return false;
+      S.mic = m.deviceId; save('mic'); return true;
+    } catch (e) { return false }
+  };
   function micList() { if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
     navigator.mediaDevices.enumerateDevices().then(ds => { const s = document.getElementById('jvMic'); s.length = 1;
-      ds.filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default').forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || ('Microphone ' + (i + 1)); s.appendChild(o) }); sync() }).catch(() => {}) }
+      ds.filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default').forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || ('Microphone ' + (i + 1)); s.appendChild(o) }); return window.jvMicFix().then(sync) }).catch(() => {}) }
 
   /* ---------- open / close ---------- */
   const cbBtn = document.getElementById('jvCb');
@@ -318,6 +361,5 @@
   addEventListener('resize', () => { rugAll(); if (!fly.classList.contains('hide')) place() });
 
   /* ---------- load the saved file (server wins over the local copy) ---------- */
-  fetch('/v1/speech/hud-settings').then(r => r.json()).then(j => { if (j && typeof j === 'object' && Object.keys(j).length) { Object.assign(S, j); try { localStorage.setItem('jvHudS', JSON.stringify(S)) } catch (e) { /* */ } } else save(); sync(); apply('all') }).catch(() => {});
-  sync(); requestAnimationFrame(rugAll);
+  sync(); syncFile(); requestAnimationFrame(rugAll);
 })();
