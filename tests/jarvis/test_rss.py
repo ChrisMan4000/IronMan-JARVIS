@@ -27,13 +27,13 @@ def _resolves_to(monkeypatch, *addresses):
     [
         (("93.184.216.34",), True),
         (("2606:2800:220:1::1",), True),
-        (("192.168.2.101",), False),  # the Hue bridge
+        (("192.168.1.50",), False),  # the Hue bridge
         (("127.0.0.1",), False),
         (("::1",), False),
         (("10.0.0.1",), False),
         (("169.254.1.1",), False),
         (
-            ("93.184.216.34", "192.168.2.101"),
+            ("93.184.216.34", "192.168.1.50"),
             False,
         ),  # one private answer is enough to refuse
         ((), False),  # name does not resolve
@@ -54,7 +54,7 @@ def test_only_https_urls_pass(monkeypatch, url):
 
 
 def test_redirects_into_the_home_network_are_refused(monkeypatch):
-    _resolves_to(monkeypatch, "192.168.2.101")
+    _resolves_to(monkeypatch, "192.168.1.50")
     with pytest.raises(urllib.error.URLError, match="redirect"):
         rss._SafeRedirect().redirect_request(
             None, None, 302, "Found", {}, "https://router.local/"
@@ -120,9 +120,9 @@ def test_tool_reports_headlines_as_untrusted(monkeypatch):
 
 
 def test_tool_refuses_private_feed_without_downloading(monkeypatch):
-    _resolves_to(monkeypatch, "192.168.2.101")
+    _resolves_to(monkeypatch, "192.168.1.50")
     monkeypatch.setattr(rss, "download", lambda url: pytest.fail("must not download"))
-    r = rss.RssNewsTool().execute(feed="https://192.168.2.101/api")
+    r = rss.RssNewsTool().execute(feed="https://192.168.1.50/api")
     assert not r.success and r.content.startswith("Feed refused")
 
 

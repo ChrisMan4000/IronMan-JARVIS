@@ -149,12 +149,12 @@ def test_parse_gpu():
 
 def test_public_ips_skips_local_addresses():
     netstat = """
-  TCP    192.168.2.20:51000     140.82.112.4:443       ESTABLISHED
-  TCP    192.168.2.20:51001     140.82.112.4:443       ESTABLISHED
-  TCP    192.168.2.20:51002     192.168.2.101:80       ESTABLISHED
+  TCP    192.168.1.20:51000     140.82.112.4:443       ESTABLISHED
+  TCP    192.168.1.20:51001     140.82.112.4:443       ESTABLISHED
+  TCP    192.168.1.20:51002     192.168.1.50:80       ESTABLISHED
   TCP    127.0.0.1:8765         127.0.0.1:51003        ESTABLISHED
   TCP    [::1]:5173             [::1]:51004            ESTABLISHED
-  TCP    192.168.2.20:51005     151.101.1.69:443       TIME_WAIT
+  TCP    192.168.1.20:51005     151.101.1.69:443       TIME_WAIT
 """
     assert helper_geo.public_ips(netstat) == {"140.82.112.4": 2}
 
