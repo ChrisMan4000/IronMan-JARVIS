@@ -25,12 +25,15 @@ html.phn #bar{width:94vw !important;bottom:calc(env(safe-area-inset-bottom,0px) 
 html.phn #bar input[type=text]{font-size:16px !important;padding:12px 10px !important}
 html.phn #bar button{padding:11px 12px !important}
 html.phn #tChip{font-size:13px !important}
-html.phn #lampBox{left:50% !important;top:50px !important;transform:translateX(-50%);font-size:12px !important;gap:1.6em !important;animation:phnIn 1s ease 1.6s both}
-html.phn #mname{position:fixed !important;left:50% !important;top:76px !important;transform:translateX(-50%);width:min(88vw,380px) !important;height:auto !important;padding:8px 10px !important;font-size:14px !important;text-align:center !important;animation:phnIn 1s ease 1.8s both}
+html.phn #lampBox{left:50% !important;top:calc(50px + var(--pt,0px)) !important;transform:translateX(-50%);font-size:12px !important;gap:1.6em !important;animation:phnIn 1s ease 1.6s both}
+html.phn #mname{position:fixed !important;left:50% !important;top:calc(76px + var(--pt,0px)) !important;transform:translateX(-50%);width:min(88vw,380px) !important;height:auto !important;padding:8px 10px !important;font-size:14px !important;text-align:center !important;animation:phnIn 1s ease 1.8s both}
 html.phn #mset,html.phn #mstat{display:none !important}
-html.phn #mlist{position:fixed !important;left:50% !important;top:118px !important;transform:translateX(-50%);width:min(88vw,380px) !important;max-height:50vh !important;overflow:auto !important;font-size:14px !important;z-index:20 !important;text-align:center !important}html.phn #lampG{display:inline !important}html.phn #mlist div{white-space:normal !important}
+html.phn #mlist{position:fixed !important;left:50% !important;top:calc(118px + var(--pt,0px)) !important;transform:translateX(-50%);width:min(88vw,380px) !important;max-height:50vh !important;overflow:auto !important;font-size:14px !important;z-index:20 !important;text-align:center !important}html.phn #lampG{display:inline !important}html.phn #mlist div{white-space:normal !important}
 html.phn #log,html.phn #bar{animation:phnIn 1s ease 2s both}
 html.phn body #hDel{left:auto !important;top:auto !important;right:calc(3vw + 6px) !important;bottom:calc(env(safe-area-inset-bottom,0px) + 64px + var(--log-h) - 32px) !important;animation:phnIn 1s ease 2s both}
+html.phn body #jvGear{left:8px;top:calc(8px + var(--pt,0px));width:32px;height:32px}html.phn body #jvGear svg{width:18px;height:18px}html.phn body #jvSet{left:8px;top:calc(48px + var(--pt,0px));width:calc(100vw - 16px)}html.phn body #jvSet .scr{max-height:calc(100vh - 72px - var(--pt,0px));max-height:calc(100dvh - 72px - var(--pt,0px))}html.phn .jvrow{grid-template-columns:96px minmax(0,1fr) 34px;gap:8px}html.phn .jvhint{margin-left:104px}
+html.phn body #jvFly,html.phn body #jvSh{left:8px !important;top:auto !important;bottom:8px !important;width:calc(100vw - 16px);box-sizing:border-box;max-height:55vh;overflow:auto;z-index:62}html.phn #jvLink,html.phn .jvshlink{display:none !important}   /* the fold-outs open as a sheet at the bottom, there is no room beside the panel */
+html.phn body #hudVer{right:auto !important;left:3vw !important;bottom:calc(env(safe-area-inset-bottom,0px) + 64px + var(--log-h) + 5px) !important}   /* above the chat box: the mic button sits in the corner */
 @keyframes phnIn{from{opacity:0}}
 </style><script>try{window.HUDS=JSON.parse(localStorage.getItem('jvHudS')||'{}')}catch(e){window.HUDS={}}/* the saved file wins; read before anything draws, because the server may still be starting and browsers can clear localStorage on exit */try{const x=new XMLHttpRequest();x.open('GET','hud-saved.json',false);x.send();const j=x.status===200?JSON.parse(x.responseText):null;if(j&&typeof j==='object')Object.assign(window.HUDS,j)}catch(e){}</script><script src="hud-version.js"></script><script src="hud-shared.js"></script><script src="hud-brain.js"></script><script>if(innerWidth<=820&&innerHeight>innerWidth*1.05)document.documentElement.classList.add('phn')</script></head><body>
 <canvas id="cv"></canvas><canvas id="pcv"></canvas><div id="log"></div>
@@ -566,7 +569,15 @@ o.lineWidth=Math.max(1,.8*uu);for(let i=0;i<32;i++){const sx=r()*W,sy=r()*Hh,an=
 WOT=cv}
 g.save();const nw=window.NW||[];g.beginPath();g.rect(0,0,W,Hh);nw.forEach(a=>{if(a.length===3){g.moveTo(a[0]+a[2],a[1]);g.arc(a[0],a[1],a[2],0,6.2832)}else g.rect(a[0],a[1],a[2],a[3])});g.clip('evenodd');g.globalCompositeOperation='destination-out';g.drawImage(WOT,0,0,W,Hh);g.restore()}
 JarvisHud.drawWear=function(c2,cw,ch){if(!WOT)return;const s=cw/innerWidth;c2.save();c2.setTransform(1,0,0,1,0,0);c2.scale(s,s);c2.beginPath();c2.rect(0,0,innerWidth,innerHeight);(window.NW||[]).forEach(a=>{if(a.length===3){c2.moveTo(a[0]+a[2],a[1]);c2.arc(a[0],a[1],a[2],0,6.2832)}else c2.rect(a[0],a[1],a[2],a[3])});c2.clip('evenodd');c2.setTransform(1,0,0,1,0,0);c2.globalAlpha=1;c2.drawImage(WOT,0,0,cw,ch);c2.restore()};
-const phnS={err:null,cv:null,g:null,t0:0,last:0,rot:0,act:0,sig:0,pulse:0,pts:null,sc:null,E:null,cx:0,cy:0,R:0};
+let brainLost=0;
+function brainMake(){   /* neural brain (hud-brain.js); null = no WebGL, then the old drawing is used */
+if(window.JarvisBrain&&!/[?&]nobrain/.test(location.search)&&JarvisHud.neural===undefined){const bc=document.createElement('canvas');bc.id='brainCv';bc.style.cssText='position:fixed;left:0;top:0;pointer-events:none;mix-blend-mode:screen;z-index:1';document.body.appendChild(bc);
+  JarvisHud.neural=JarvisBrain(bc,{detail:document.documentElement.classList.contains('phn')?0.5:(window.HUDS&&HUDS.brain==='LOW'?0.5:window.HUDS&&HUDS.brain==='MED'?0.75:1),fps:MAX_FPS});if(!JarvisHud.neural){bc.remove();JarvisHud.neural=null}
+  else if(window.PHN)bc.addEventListener('webglcontextlost',function(){bc.remove();JarvisHud.neural=++brainLost<5?undefined:null})}   /* phones drop the WebGL picture in the background: make a new one */
+return JarvisHud.neural}
+function brainPlace(NB,cx,cy,bs){const k=(cx-bs/2|0)+','+(cy-bs/2|0)+','+bs;if(NB.pk!==k){NB.pk=k;Object.assign(NB.canvas.style,{left:(cx-bs/2|0)+'px',top:(cy-bs/2|0)+'px',width:bs+'px',height:bs+'px'})}
+  NB.setState(state);NB.setLevel(Math.min(1,level*1.6));NB.setFps(MAX_FPS)}
+const phnS={pt:0,err:null,cv:null,g:null,t0:0,last:0,rot:0,act:0,sig:0,pulse:0,pts:null,sc:null,E:null,cx:0,cy:0,R:0};
 function phnInit(){
 const N=120,pts=[],sc=[];
 for(let i=0;i<N;i++){
@@ -587,7 +598,7 @@ phnS.cv.addEventListener('click',function(ev){const dx=ev.clientX-phnS.cx,dy=ev.
 }
 function phnDraw(t,W,Hh){
 const S=phnS;
-if(!S.cv){S.cv=document.getElementById('pcv');if(!S.cv)return;S.g=S.cv.getContext('2d');S.t0=t;S.last=t;phnInit()}
+if(!S.cv){S.cv=document.getElementById('pcv');if(!S.cv)return;S.g=S.cv.getContext('2d');S.t0=t;S.last=t;S.pt=navigator.standalone||matchMedia('(display-mode: standalone)').matches?24:0;document.documentElement.style.setProperty('--pt',S.pt+'px');phnInit()}   /* pt: opened from the Home Screen icon, iOS blurs the first pixels under the clock */
 const cv=S.cv,g=S.g,dpr=Math.min(window.devicePixelRatio||1,2),pw=Math.round(W*dpr),ph=Math.round(Hh*dpr);
 if(cv.width!==pw||cv.height!==ph){cv.width=pw;cv.height=ph}
 g.setTransform(dpr,0,0,dpr,0,0);g.globalAlpha=1;
@@ -599,12 +610,15 @@ const lv=(typeof level==='number'&&isFinite(level))?level:0;
 const tg=Math.min(1,Math.max(lv,state==='thinking'?0.6+0.2*Math.sin(t/200):0.08));
 S.act+=(tg-S.act)*0.1;const av=S.act;
 S.rot+=dt*(0.25+av*1.8);S.pulse+=dt*(1.5+av*4);S.sig+=dt*(0.4+av*1.2);
-const logTop=Hh-64-(Hh*0.24-17),gap=logTop-125;
-const R=Math.max(40,Math.min(W*0.26,(gap-28)/2.95)),cx=W/2,cy=125+gap/2-10,rr=R*1.22;
+const top0=125+S.pt,logTop=Hh-64-(Hh*0.24-17),gap=logTop-top0,first=JarvisHud.neural===undefined&&!brainLost,NB=brainMake();
+const bs=Math.round(Math.max(120,Math.min(W,gap-30)));   /* brain picture, with room for the label below */
+const R=NB?bs/3:Math.max(40,Math.min(W*0.26,(gap-28)/2.95)),cx=W/2,cy=NB?top0+bs/2:top0+gap/2-10,rr=R*1.22,ly=NB?cy+bs/2+10:cy+rr*1.2+16;
+if(NB){brainPlace(NB,cx,cy,bs);if(first&&!(window.HUDS&&HUDS.intro===false))NB.intro(4)}
 S.cx=cx;S.cy=cy;S.R=R;
 const gl=g.createRadialGradient(cx,cy,0,cx,cy,R*1.8);
 gl.addColorStop(0,'rgba(25,211,255,'+((0.07+av*0.1)*ez(el/1.2))+')');gl.addColorStop(1,'rgba(25,211,255,0)');
 g.fillStyle=gl;g.fillRect(0,0,W,Hh);
+if(!NB){   /* no WebGL: the old rings and dots */
 const pr=ez((el-0.15)/1.3);
 g.save();g.translate(cx,cy);g.strokeStyle=col;
 for(let k=0;k<3;k++){const a0=S.rot*0.6+k*2.0944;g.globalAlpha=0.75;g.lineWidth=2.4;g.beginPath();g.arc(0,0,rr,a0,a0+1.35*pr);g.stroke()}
@@ -628,22 +642,27 @@ g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke();
 if(i%3===0||(i%3===1&&av>0.3)||av>0.6){const f=(S.sig+i*0.37)%1;g.globalAlpha=ea*0.8;g.fillStyle=i%7===0?'#ff9a3d':'#ffffff';g.beginPath();g.arc(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,Math.max(0.5,1.2+dp),0,6.2832);g.fill()}});
 P.forEach(function(q,i){const fl=0.5+0.5*Math.sin(S.pulse*1.3+i*2.1),r=Math.max(0.4,(1.2+1.8*q[3]*q[3])*(1+0.6*fl*av));
 g.globalAlpha=Math.min(1,0.45+0.5*q[3]*fl+0.2)*0.8*q[4];g.fillStyle=i%9===0?'#ff9a3d':col;g.beginPath();g.arc(q[0],q[1],r,0,6.2832);g.fill()});
-g.restore();g.globalAlpha=1;
-const T='J . A . R . V . I . S .',fs=Math.min(22,W/17),nT=Math.floor(T.length*Math.min(1,Math.max(0,(el-0.9)/0.9)));
+g.restore();g.globalAlpha=1}
+const T='J . A . R . V . I . S .';g.font='20px Consolas,monospace';const fs=Math.min(22,20*(W-172)/g.measureText(T).width),nT=Math.floor(T.length*Math.min(1,Math.max(0,(el-0.9)/0.9)));
 g.font=fs+'px Consolas,monospace';g.textAlign='left';g.textBaseline='middle';g.fillStyle=col;g.shadowColor=col;g.shadowBlur=8;
-const tw=g.measureText(T).width;g.fillText(T.slice(0,nT),W/2-tw/2,28);g.shadowBlur=0;
-const ul=ez((el-1.2)/0.8);g.strokeStyle=col;g.globalAlpha=0.35;g.lineWidth=1;g.beginPath();g.moveTo(W/2-W*0.38*ul,44);g.lineTo(W/2+W*0.38*ul,44);g.stroke();
+const tw=g.measureText(T).width;g.fillText(T.slice(0,nT),W/2-tw/2,24+S.pt);g.shadowBlur=0;
+const ul=ez((el-1.2)/0.8);g.strokeStyle=col;g.globalAlpha=0.35;g.lineWidth=1;g.beginPath();g.moveTo(W/2-W*0.38*ul,44+S.pt);g.lineTo(W/2+W*0.38*ul,44+S.pt);g.stroke();
 const lab={idle:'TAP BRAIN TO TALK',listening:'LISTENING',thinking:'THINKING',speaking:'SPEAKING'}[state]||'';
 g.font=Math.max(11,fs*0.55)+'px Consolas,monospace';g.textAlign='center';g.fillStyle=col;g.globalAlpha=0.75*ez((el-2.5)/0.6);
-g.fillText(lab,W/2,cy+rr*1.2+16);g.globalAlpha=1;
-if(el<2.6){const CT='Connecting to Jarvis...',nc=Math.min(CT.length,Math.floor(el*16)),fa=el<2?1:Math.max(0,1-(el-2)/0.6);g.textAlign='center';g.fillStyle='#8fe6b8';g.shadowColor='#8fe6b8';g.shadowBlur=6;g.globalAlpha=0.9*fa;g.fillText(CT.slice(0,nc)+((nc<CT.length&&Math.floor(el*6)%2)?'_':''),W/2,cy+rr*1.2+16);g.shadowBlur=0;g.globalAlpha=1}
+g.fillText(lab,W/2,ly);g.globalAlpha=1;
+if(el<2.6){const CT='Connecting to Jarvis...',nc=Math.min(CT.length,Math.floor(el*16)),fa=el<2?1:Math.max(0,1-(el-2)/0.6);g.textAlign='center';g.fillStyle='#8fe6b8';g.shadowColor='#8fe6b8';g.shadowBlur=6;g.globalAlpha=0.9*fa;g.fillText(CT.slice(0,nc)+((nc<CT.length&&Math.floor(el*6)%2)?'_':''),W/2,ly);g.shadowBlur=0;g.globalAlpha=1}
 }
 function frame(t){frameOrig(t);if(lastDraw===t&&!window.PHN&&!(window.HUDS&&HUDS.wear===false))wearOv()}
 function frameOrig(t){
   if(t-lastDraw<1000/MAX_FPS-3){requestAnimationFrame(frame);return}
   lastDraw=t;
   fps+=((1000/Math.max(1,t-lastT))-fps)*0.05;lastT=t;
-  const W=innerWidth,Hh=innerHeight;u=Hh/1440;const cmp=(window.HUDS&&HUDS.compact===true)||W/Hh<2.8;if(document.documentElement.classList.contains("cmp")!==cmp)document.documentElement.classList.toggle("cmp",cmp);window.CMP=cmp;const phn=W<=820&&Hh>W*1.05;if(document.documentElement.classList.contains("phn")!==phn)document.documentElement.classList.toggle("phn",phn);window.PHN=phn;if(phn){try{phnDraw(t,W,Hh)}catch(e){phnS.err=String(e)}requestAnimationFrame(frame);return}
+  const W=innerWidth,Hh=innerHeight;u=Hh/1440;const cmp=(window.HUDS&&HUDS.compact===true)||W/Hh<2.8;if(document.documentElement.classList.contains("cmp")!==cmp)document.documentElement.classList.toggle("cmp",cmp);window.CMP=cmp;const phn=W<=820&&Hh>W*1.05;if(document.documentElement.classList.contains("phn")!==phn)document.documentElement.classList.toggle("phn",phn);window.PHN=phn;
+  const an=state==='listening'?micAn:state==='speaking'?outAn:null;let bins=null,target;
+  if(an){if(!BB||BB.length!==an.frequencyBinCount)BB=new Uint8Array(an.frequencyBinCount);bins=BB;an.getByteFrequencyData(bins);let s=0;for(let i=0;i<64;i++)s+=bins[i];target=s/64/255}
+  else if(state==='thinking')target=0.25+0.15*Math.sin(t/180);else target=0.05+0.03*Math.sin(t/900);
+  level+=(target-level)*0.25;
+  if(phn){try{phnDraw(t,W,Hh)}catch(e){phnS.err=String(e)}requestAnimationFrame(frame);return}
   const LY=JarvisHud.layout(W,Hh),cx=LY.cx,cy=LY.cy,R=LY.coreR;
   const c=COL[state],C=FDC[state],dim='rgba('+c+',0.6)';
   const {pw,gap,top,h1,y2,h2,L1,L2,R2,R1}=LY;   /* one layout formula for the HUD and the boot animation (hud-shared.js) */
@@ -651,11 +670,6 @@ function frameOrig(t){
   const bg=g.createRadialGradient(cx,cy,0,cx,cy,Math.max(W,Hh)*0.6);
   bg.addColorStop(0,'rgba('+c+',0.14)');bg.addColorStop(1,'rgba(2,6,11,0)');g.fillStyle=bg;g.fillRect(0,0,W,Hh);
   g.strokeStyle='rgba('+c+',0.045)';g.lineWidth=1;g.beginPath();for(let x=0;x<W;x+=60*u){g.moveTo(x,0);g.lineTo(x,Hh)}g.stroke();g.beginPath();for(let y=0;y<Hh;y+=60*u){g.moveTo(0,y);g.lineTo(W,y)}g.stroke();
-
-  const an=state==='listening'?micAn:state==='speaking'?outAn:null;let bins=null,target;
-  if(an){if(!BB||BB.length!==an.frequencyBinCount)BB=new Uint8Array(an.frequencyBinCount);bins=BB;an.getByteFrequencyData(bins);let s=0;for(let i=0;i<64;i++)s+=bins[i];target=s/64/255}
-  else if(state==='thinking')target=0.25+0.15*Math.sin(t/180);else target=0.05+0.03*Math.sin(t/900);
-  level+=(target-level)*0.25;
 
   /* ---- breathing core v2 ---- */
 let Rc,rot;
@@ -679,11 +693,7 @@ const hist=(x,y,w,h,fn,col)=>{const n=Math.floor(w/(5*u));g.fillStyle=col;for(le
 
 
 /* neural brain (hud-brain.js) replaces the whole ring; without WebGL the old ring below is drawn */
-if(window.JarvisBrain&&!/[?&]nobrain/.test(location.search)&&JarvisHud.neural===undefined){const bc=document.createElement('canvas');bc.id='brainCv';bc.style.cssText='position:fixed;left:0;top:0;pointer-events:none;mix-blend-mode:screen;z-index:1';document.body.appendChild(bc);
-  JarvisHud.neural=JarvisBrain(bc,{detail:document.documentElement.classList.contains('phn')?0.5:(window.HUDS&&HUDS.brain==='LOW'?0.5:window.HUDS&&HUDS.brain==='MED'?0.75:1),fps:MAX_FPS});if(!JarvisHud.neural){bc.remove();JarvisHud.neural=null}}
-const NB=JarvisHud.neural;
-if(NB){const bs=Math.round(R*2.1*1.03*2.6),k=(cx-bs/2|0)+','+(cy-bs/2|0)+','+bs;if(NB.pk!==k){NB.pk=k;Object.assign(NB.canvas.style,{left:(cx-bs/2|0)+'px',top:(cy-bs/2|0)+'px',width:bs+'px',height:bs+'px'})}
-  NB.setState(state);NB.setLevel(Math.min(1,level*1.6));NB.setFps(MAX_FPS)}
+const NB=brainMake();if(NB)brainPlace(NB,cx,cy,Math.round(R*2.1*1.03*2.6));
 /* dark disc + polar grid */
 if(!NB){g.fillStyle='rgba(0,8,14,0.55)';g.beginPath();g.arc(cx,cy,Rc+20*u,0,PI*2);g.fill();
 for(let i=1;i<=10;i++)A(RS*i*0.22,0,PI*2,1,C,0.1);
@@ -1075,7 +1085,7 @@ document.body.appendChild(bt);
 var st=window.navigator.standalone||matchMedia('(display-mode: fullscreen),(display-mode: standalone)').matches,K='jvA2hs';
 if(st||!(innerWidth<=820&&innerHeight>innerWidth*1.05))return;try{if(localStorage.getItem(K))return}catch{/* storage blocked (private window): ignore */}
 var dp=null;addEventListener('beforeinstallprompt',function(e){e.preventDefault();dp=e});
-var cs=document.createElement('style');cs.textContent='#a2hs{position:fixed;z-index:30;top:8px;right:4px;width:28px;height:28px;padding:3px;background:rgba(0,16,26,.55);border:1px solid rgba(25,211,255,.35);color:#7fdcff;opacity:.85;cursor:pointer;animation:phnIn 1s ease 2.4s both}#a2hsP{position:fixed;z-index:31;left:50%;top:56px;transform:translateX(-50%);width:min(88vw,360px);box-sizing:border-box;padding:12px 14px;background:rgba(0,16,26,.94);border:1px solid #8fe6b8;color:#7fdcff;font:14px/1.5 Consolas,monospace;display:none}#a2hsP b{color:#8fe6b8;letter-spacing:.15em}#a2hsP ol{margin:.5em 0;padding-left:1.3em}#a2hsP i{color:#ff9a3d;font-style:normal}#a2hsP button{margin-top:6px;font:inherit;background:none;border:1px solid #19d3ff;color:#19d3ff;padding:4px 12px;cursor:pointer}';document.head.appendChild(cs);
+var cs=document.createElement('style');cs.textContent='#a2hs{position:fixed;z-index:30;top:8px;right:6px;width:28px;height:28px;padding:3px;background:rgba(0,16,26,.55);border:1px solid rgba(25,211,255,.35);color:#7fdcff;opacity:.85;cursor:pointer;animation:phnIn 1s ease 2.4s both}#a2hsP{position:fixed;z-index:31;left:50%;top:56px;transform:translateX(-50%);width:min(88vw,360px);box-sizing:border-box;padding:12px 14px;background:rgba(0,16,26,.94);border:1px solid #8fe6b8;color:#7fdcff;font:14px/1.5 Consolas,monospace;display:none}#a2hsP b{color:#8fe6b8;letter-spacing:.15em}#a2hsP ol{margin:.5em 0;padding-left:1.3em}#a2hsP i{color:#ff9a3d;font-style:normal}#a2hsP button{margin-top:6px;font:inherit;background:none;border:1px solid #19d3ff;color:#19d3ff;padding:4px 12px;cursor:pointer}';document.head.appendChild(cs);
 var b=document.createElement('button');b.id='a2hs';b.title='Add to Home Screen (fullscreen)';b.setAttribute('aria-label','Add to Home Screen');
 b.innerHTML='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/></svg>';
 var pn=document.createElement('div');pn.id='a2hsP';
