@@ -59,6 +59,11 @@ Voice (wake word or F6) → faster-whisper → text → HUD → Jarvis server `/
 |---|---|---|
 | v1.00 | 2026-11-06 | first numbered release of the HUD: version shown in tab and CORE STATUS; this document |
 | v1.43 | 2026-11-06 | the number after the dot now counts the iterations (git commits that changed the HUD files; 42 before this one); the private home world page has its own number |
+| v1.61 | 2026-12-14 | phone: microphone question right at the start; the gateway can show local dashboards listed in `gateway/apps.json` (`{"name": port}`) under `/<name>/`, behind the same login. Memory and warm-up use the model that is loaded, so a model switch no longer brings the old one back. Live voice collects 1.2 s of audio first, so a busy GPU is not heard as holes. Weather shows snow instead of rain when it snows |
+| v1.60 | 2026-12-14 | phone: talk over Jarvis (own microphone and echo check per phone, one WebSocket `/voice/phone`); token counter and trash button above the chat box, smaller model picker |
+| v1.59 | 2026-12-14 | phone: live voice through the gateway, the old voice speaks if the engine is off |
+| v1.58 | 2026-12-14 | phone: the WebGL brain, no more overlapping header, buttons, version label and settings panel |
+| v1.57 | 2026-12-14 | settings survive a restart even if the browser clears its storage; Smart Home: Oxxify SET UP opens its own window |
 | v1.56 | 2026-12-12 | Settings: SMART HOME fold-out (one card per device with address, test and Tado login, plus your own devices); live voice: ADD VOICE > UPLOAD AUDIO makes a clone voice, voice list shows the English characters only |
 | v1.55 | 2026-12-11 | optional live voice engine (NVIDIA only, `tools/voice-engine`), ENGINE switch in the VOICE settings; the HUD remembers the last loaded model |
 | v1.54 | 2026-12-07 | HARDWARE box: new RAM bar (DDR5-6800) above the VRAM bar (GDDR7-28000); PC/CPU data is blue and GPU data is orange across the HUD; the helper reports system RAM |

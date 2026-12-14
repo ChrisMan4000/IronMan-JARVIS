@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### IronMan J.A.R.V.I.S. HUD v1.58 - v1.61 (2026-12-14)
+
+Full version table: `docs/HUD-ARCHITECTURE.md`, section 7.
+
+- **Phone:** shows the new brain without overlaps (v1.58), speaks with the live
+  voice (v1.59), and you can talk over Jarvis there (v1.60). The microphone
+  question comes once, at the start (v1.61).
+- **Gateway:** can show local dashboards listed in `gateway/apps.json` under
+  `/<name>/`, behind the same login (v1.61).
+- **Fixed:** after a model switch in the HUD, memory extraction and the warm-up
+  made LM Studio load the old model again.
+- **Fixed:** holes in the live voice while the GPU is busy.
+- **Fixed:** the weather panel said rain when it was snow.
+
 ### Added
 
 **Apple Foundation Models (AFM 3)** — a new in-process `afm` engine drives
