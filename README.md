@@ -18,6 +18,8 @@
   <a href="https://github.com/ChrisMan4000/IronMan-JARVIS/releases/latest/download/IronMan-JARVIS-Installer.exe"><img src="docs/images/install-button.svg" alt="Install J.A.R.V.I.S. (download IronMan-JARVIS-Installer.exe for Windows 11)" width="350"></a>
 </p>
 
+<p align="center"><a href="https://huggingface.co/spaces/ChrissUser/IronMan-JARVIS-HUD">Try the HUD in your browser: live demo on Hugging Face</a> <sub>(simulated data, scripted replies)</sub></p>
+
 ## 🤝 The honest part
 
 > <i>🏹 Local AI is a [countervailing technology](https://www.lesswrong.com/posts/TuBYwefHQLDXttwdP/countervailing-technologies) (Samuele Marro): it moves power back towards the little guy. Nobody can switch it off, charge for it or read along. Jarvis is my little crossbow.</i>
