@@ -91,12 +91,12 @@ end;
 
 var
   HuePage, TadoPage, SonosPage, WakePage, ModelPage, VoicePage, TtsPage, RagPage, KeyPage, CityPage: TWizardPage;
-  EnginePage, ApiPage, SmartHomePage, DysonPage, OxxifyPage, OpenPage: TWizardPage;
+  EnginePage, ApiPage, SmartHomePage, OxxifyPage, OpenPage: TWizardPage;
   RbEngineLocal, RbEngineApi: TNewRadioButton;
   RbApiAnthropic, RbApiOpenAI, RbApiGoogle, RbApiOther: TNewRadioButton;
   ApiKeyEdit, ApiModelEdit, ApiBaseEdit: TNewEdit;
-  SmartHomeCheck, DysonCheck, OxxifyCheck: TNewCheckBox;
-  DysonEmailEdit, OxxifyIpEdit, OpenNameEdit, OpenAddrEdit, OpenWhatEdit: TNewEdit;
+  SmartHomeCheck, OxxifyCheck: TNewCheckBox;
+  OxxifyIpEdit, OpenNameEdit, OpenAddrEdit, OpenWhatEdit: TNewEdit;
   RbWsFirecrawl, RbWsTavily, RbWsDuck, RbWsOther, RbWsNone: TNewRadioButton;
   WsEngineEdit: TNewEdit;
   ClipBtn, RagDocsBtn, RagIndexBtn: TNewButton;
@@ -465,7 +465,6 @@ begin
   C.Checked := not C.Checked;
   HueClick(nil);
   SonosClick(nil);
-  if DysonCheck <> nil then DysonEmailEdit.Enabled := DysonCheck.Checked;
   if OxxifyCheck <> nil then OxxifyIpEdit.Enabled := OxxifyCheck.Checked;
 end;
 
@@ -741,9 +740,9 @@ begin
   { ---------- smart home gate: the device pages below are skipped when this is not ticked ---------- }
   SmartHomePage := NewPage(KeyPage.ID, 'Smart home (optional)', 'Let Jarvis control things in your home.');
   Y := 0;
-  AddText(SmartHomePage, Y, 'Jarvis can switch your lights, set the heating, play music, run the robot vacuum and the ventilation, and talk to open standard devices. Tick the box to walk through them one page at a time. Leave it empty and all of it is skipped.', CText, False);
+  AddText(SmartHomePage, Y, 'Jarvis can switch your lights, set the heating, play music, run the ventilation, and talk to open standard devices. Tick the box to walk through them one page at a time. Leave it empty and all of it is skipped.', CText, False);
   SmartHomeCheck := AddCheck(SmartHomePage, Y, 'Set up smart home devices');
-  AddText(SmartHomePage, Y, 'Next pages: Philips Hue lights, Tado heating, Sonos speaker, Dyson robot, Oxxify ventilation, any other device.', CText, False);
+  AddText(SmartHomePage, Y, 'Next pages: Philips Hue lights, Tado heating, Sonos speaker, Oxxify ventilation, any other device.', CText, False);
 
   { Philips Hue }
   HuePage := NewPage(SmartHomePage.ID, 'Philips Hue Smart Lights (optional)', 'Switch your lights on and off by voice or text.');
@@ -782,22 +781,8 @@ begin
   Y := Y + ScaleY(30);
   AddText(SonosPage, Y, 'Tip: give the speaker a fixed address in your router so it does not change.', CText, False);
 
-  { ---------- Dyson robot vacuum ---------- }
-  DysonPage := NewPage(SonosPage.ID, 'Dyson robot vacuum (optional)', 'Start it, pause it, send it back to the dock.');
-  Y := 0;
-  AddText(DysonPage, Y, 'Lets Jarvis read the battery and state of your Dyson robot and tell it to start, pause or go to the dock. It uses your Dyson account over the internet. Reading the state is tested; start, pause and dock are not confirmed on every model.', CText, False);
-  AddLink(DysonPage, Y, 'Dyson robot vacuums', 'https://www.dyson.com/vacuum-cleaners/robot');
-  DysonCheck := AddCheck(DysonPage, Y, 'Use a Dyson robot vacuum');
-  AddText(DysonPage, Y, 'The e-mail address of your Dyson account:', CText, False);
-  DysonEmailEdit := TNewEdit.Create(DysonPage);
-  DysonEmailEdit.Parent := DysonPage.Surface;
-  DysonEmailEdit.Left := 0; DysonEmailEdit.Top := Y; DysonEmailEdit.Width := ScaleX(260);
-  DysonEmailEdit.Enabled := False;
-  Y := Y + ScaleY(30);
-  AddText(DysonPage, Y, 'Your password is never typed here. The setup opens a login of its own and Dyson e-mails you a code.', COrange, False);
-
   { ---------- Oxxify ventilation ---------- }
-  OxxifyPage := NewPage(DysonPage.ID, 'Oxxify ventilation (optional)', 'Switch it on and off and set the fan speed.');
+  OxxifyPage := NewPage(SonosPage.ID, 'Oxxify ventilation (optional)', 'Switch it on and off and set the fan speed.');
   Y := 0;
   AddText(OxxifyPage, Y, 'Lets Jarvis switch your Oxxify ventilation unit on and off and set its speed. It talks to the unit directly inside your home network: no account, no cloud.', CText, False);
   AddLink(OxxifyPage, Y, 'Oxxify', 'https://oxxify.eu/');
@@ -830,13 +815,12 @@ begin
   { home city: ATMOSPHERICS weather and the world-map home point (tools\set-home-city.ps1 writes frontend\public\hud-home.js) }
   CityPage := NewPage(OpenPage.ID, 'Your city', 'For the weather and the home point on the world map in the HUD.');
   Y := 0;
-  AddText(CityPage, Y, 'The box is filled in with Berlin: type your own city instead (or leave Berlin). The setup looks it up with the free Open-Meteo service (only the city name is sent). Leave the box empty to skip: the HUD then shows London, or keeps the city of an earlier install.', CText, False);
+  AddText(CityPage, Y, 'Type the city you live in. The setup looks it up with the free Open-Meteo service (only the city name is sent). Leave the box empty to skip: the HUD then shows London, or keeps the city of an earlier install.', CText, False);
   AddLink(CityPage, Y, 'Open-Meteo geocoding', 'https://open-meteo.com/en/docs/geocoding-api');
   AddText(CityPage, Y, 'Your city:', CText, False);
   CityEdit := TNewEdit.Create(CityPage);
   CityEdit.Parent := CityPage.Surface;
   CityEdit.Left := 0; CityEdit.Top := Y; CityEdit.Width := CityPage.SurfaceWidth;
-  CityEdit.Text := 'Berlin';   { suggestion, the user can change or clear it }
   Y := Y + ScaleY(30);
   AddText(CityPage, Y, 'Change it later with tools\set-home-city.ps1 in the install folder.', CText, False);
 
@@ -1078,7 +1062,7 @@ begin
   if PageID = ApiPage.ID then Result := RbEngineLocal.Checked;
   if (PageID = ModelPage.ID) or (PageID = OnlinePage.ID) then Result := RbEngineApi.Checked;
   if (PageID = HuePage.ID) or (PageID = TadoPage.ID) or (PageID = SonosPage.ID)
-     or (PageID = DysonPage.ID) or (PageID = OxxifyPage.ID) or (PageID = OpenPage.ID) then
+     or (PageID = OxxifyPage.ID) or (PageID = OpenPage.ID) then
     Result := not SmartHomeCheck.Checked;
 end;
 
@@ -1180,7 +1164,6 @@ begin
   if HueCheck.Checked then S := S + Space + 'Philips Hue Smart Lights (bridge ' + Trim(HueIpEdit.Text) + ')' + NewLine;
   if TadoCheck.Checked then S := S + Space + 'Tado Smart Heating' + NewLine;
   if SonosCheck.Checked then S := S + Space + 'Sonos speaker (' + Trim(SonosIpEdit.Text) + ')' + NewLine;
-  if DysonCheck.Checked then S := S + Space + 'Dyson robot vacuum' + NewLine;
   if OxxifyCheck.Checked then S := S + Space + 'Oxxify ventilation (' + Trim(OxxifyIpEdit.Text) + ')' + NewLine;
   if Trim(OpenNameEdit.Text) <> '' then S := S + Space + 'Other device: ' + Trim(OpenNameEdit.Text) + NewLine;
   if WakeCheck.Checked then S := S + Space + 'Wake word "Hey Jarvis"' + NewLine;
@@ -1264,7 +1247,6 @@ begin
   if WakeCheck.Checked then Opts := Opts + ' -WantWake';
   if LiveVoiceCheck.Checked and LiveVoiceCheck.Visible then Opts := Opts + ' -WantLiveVoice';
   if RagCheck.Checked then Opts := Opts + ' -WantRag -RagDocsDir ''' + PsQuote(Trim(RagDocsEdit.Text)) + ''' -RagIndexDir ''' + PsQuote(Trim(RagIndexEdit.Text)) + '''';
-  if DysonCheck.Checked then Opts := Opts + ' -WantDyson -DysonEmail ''' + PsQuote(Trim(DysonEmailEdit.Text)) + '''';
   if OxxifyCheck.Checked then Opts := Opts + ' -WantOxxify -OxxifyIp ''' + Trim(OxxifyIpEdit.Text) + '''';
   if Trim(OpenNameEdit.Text) <> '' then Opts := Opts + ' -WantOpenDevice -OpenName ''' + PsQuote(Trim(OpenNameEdit.Text)) + ''' -OpenAddr ''' + PsQuote(Trim(OpenAddrEdit.Text)) + ''' -OpenWhat ''' + PsQuote(Trim(OpenWhatEdit.Text)) + '''';
   if WsEngineName() <> '' then Opts := Opts + ' -WebSearchEngine ''' + PsQuote(WsEngineName()) + '''';

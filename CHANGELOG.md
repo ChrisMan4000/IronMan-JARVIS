@@ -21,6 +21,10 @@ Full version table: `docs/HUD-ARCHITECTURE.md`, section 7.
   made LM Studio load the old model again.
 - **Fixed:** holes in the live voice while the GPU is busy.
 - **Fixed:** the weather panel said rain when it was snow.
+- **Fixed:** crafted text with many brackets could make the live voice slow
+  (code scanning alert 58).
+- **Installer:** no Dyson page any more (there was no control behind it), and
+  the city box starts empty.
 
 ### Added
 

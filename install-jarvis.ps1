@@ -23,7 +23,6 @@ param(
 [string]$ApiModel = '',       # the model name at that provider, for example claude-sonnet-4.5
 [string]$ApiBaseUrl = '',     # only for ApiProvider 'other': the web address of its OpenAI-compatible API
 [string]$WebSearchEngine = '',# firecrawl|tavily|duckduckgo|youcom|serply (empty = no web search)
-[switch]$WantDyson, [string]$DysonEmail = '',
 [switch]$WantOxxify, [string]$OxxifyIp = '',
 [switch]$WantLiveVoice,       # optional live voice engine (tools\voice-engine, NVIDIA only, about 16 GB download)
 [switch]$WantOpenDevice, [string]$OpenName = '', [string]$OpenAddr = '', [string]$OpenWhat = '',
@@ -753,16 +752,6 @@ if ($WantOxxify -and $OxxifyIp) {
   Write-Host "  Oxxify address saved: $OxxifyIp" -ForegroundColor Green
   Write-Host "  One step left for Oxxify: in the Jarvis folder run   uv run --no-sync python tools\oxxify.py setup   (it asks for the unit password and writes oxxify.json)." -ForegroundColor Yellow
   Write-JarvisLog 'oxxify address saved; tools\oxxify.py setup still has to be run by hand'
-}
-if ($WantDyson -and $DysonEmail) {
-  [System.IO.File]::WriteAllText("$Cfg\dyson-account.txt", ($DysonEmail + [Environment]::NewLine), $Utf8)
-  Write-Host "  Dyson account saved: $DysonEmail" -ForegroundColor Green
-  if (Test-Path "$Repo\tools\dyson_login.py") {
-    Write-Host "  One step left for Dyson: in the Jarvis folder run   uv run --no-sync python tools\dyson_login.py   (Dyson e-mails you a code)." -ForegroundColor Yellow
-  } else {
-    Write-Host "  The Dyson robot tool is not in this copy, so nothing is controlled yet. Your e-mail address is kept for when it is." -ForegroundColor Yellow
-    Write-JarvisLog 'dyson chosen but tools\dyson_login.py is missing in this copy'
-  }
 }
 if ($WantOpenDevice -and $OpenName) {
   $devFile = "$Cfg\other-devices.json"

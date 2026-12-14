@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from jarvis_voice.audio import Player
-from jarvis_voice.chunker import Chunker
+from jarvis_voice.chunker import Chunker, clean
 from jarvis_voice.engine import Engine, State
 
 CFG = {"vad": {"threshold": 0.5, "barge_in_threshold": 0.8, "barge_in_min_ms": 96,
@@ -92,6 +92,25 @@ def test_chunker_first_piece_is_short():
 def test_chunker_strips_markdown():
     c = Chunker()
     assert c.feed("**Hello** there, `sir`. ") == ["Hello there, sir."]
+
+
+@pytest.mark.parametrize("text, spoken", [
+    ("see [the docs](https://a.b/c) now", "see the docs now"),
+    ("[[1]](https://a.b) and [2](https://c.d)", "[1] and 2"),
+    ("[x](https://a.b/y_(z)) end", "x end"),
+    ("a [note] and [y](u)", "a [note] and y"),
+    ("[](https://a.b) end", "end"),
+])
+def test_links_are_spoken_as_their_label(text, spoken):
+    assert clean(text) == spoken
+
+
+@pytest.mark.parametrize("part", ["[", "[a", "[](", "](", "[]()", "[[a]", "[](()", "[a](b", "(" , "[a]("])
+def test_crafted_brackets_stay_fast(part):
+    t0 = time.perf_counter()
+    clean(part * 50_000)
+    clean("[](" + part * 50_000)
+    assert time.perf_counter() - t0 < 2
 
 
 @pytest.mark.asyncio

@@ -3,7 +3,11 @@ import re
 
 _END = re.compile(r"[.!?…:;]\s|[.!?…]$|\n")
 _SOFT = re.compile(r",\s")
-_MD = re.compile(r"[*_#`>|]+|\[(.*?)\]\(.*?\)")
+# A Markdown link keeps its label. One inner pair of brackets is allowed in label and address ("[[1]](url)",
+# "[x](.../a_(b))"); every part stops at the next bracket, so crafted text cannot make the search slow.
+_LABEL = r"[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)?"
+_URL = r"[^()]*(?:\([^()]*\)[^()]*)?"
+_MD = re.compile(r"[*_#`>|]+|\[(" + _LABEL + r")\]\(" + _URL + r"\)")
 
 
 def clean(text):

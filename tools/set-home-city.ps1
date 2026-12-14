@@ -2,7 +2,7 @@
 # Looks the city up with the free Open-Meteo geocoding service (https://open-meteo.com/en/docs/geocoding-api)
 # and writes frontend\public\hud-home.js (this PC only, never in git). Without it the HUD shows London.
 # Change the city any time:
-#   powershell -ExecutionPolicy Bypass -File tools\set-home-city.ps1 -City "Berlin"
+#   powershell -ExecutionPolicy Bypass -File tools\set-home-city.ps1 -City "London"
 # Exit codes: 0 done or skipped, 1 city not found / no internet (the HUD keeps its current city).
 param(
   [string]$City = '',
