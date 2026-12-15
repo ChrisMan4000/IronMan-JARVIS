@@ -119,6 +119,34 @@
     "2026-12-06": {
       "total": 28,
       "unique": 17
+    },
+    "2026-12-07": {
+      "total": 9,
+      "unique": 4
+    },
+    "2026-12-08": {
+      "total": 7,
+      "unique": 6
+    },
+    "2026-12-09": {
+      "total": 0,
+      "unique": 0
+    },
+    "2026-12-10": {
+      "total": 2,
+      "unique": 2
+    },
+    "2026-12-11": {
+      "total": 67,
+      "unique": 34
+    },
+    "2026-12-12": {
+      "total": 16,
+      "unique": 11
+    },
+    "2026-12-13": {
+      "total": 3,
+      "unique": 3
     }
   },
   "views_daily": {
@@ -241,18 +269,47 @@
     "2026-12-06": {
       "total": 24,
       "unique": 12
+    },
+    "2026-12-07": {
+      "total": 5,
+      "unique": 5
+    },
+    "2026-12-08": {
+      "total": 15,
+      "unique": 10
+    },
+    "2026-12-09": {
+      "total": 25,
+      "unique": 14
+    },
+    "2026-12-10": {
+      "total": 19,
+      "unique": 12
+    },
+    "2026-12-11": {
+      "total": 10,
+      "unique": 6
+    },
+    "2026-12-12": {
+      "total": 20,
+      "unique": 7
+    },
+    "2026-12-13": {
+      "total": 39,
+      "unique": 11
     }
   },
   "downloads_now": {
-    "v1.0-installer/IronMan-JARVIS-Installer.exe": 1
+    "v1.0-installer/IronMan-JARVIS-Installer.exe": 5
   },
   "downloads_history": {
     "2026-11-21": 1,
     "2026-11-23": 2,
     "2026-11-30": 7,
-    "2026-12-07": 1
+    "2026-12-07": 1,
+    "2026-12-15": 5
   },
-  "total_clones": 481,
-  "total_downloads": 1,
-  "last_updated": "2026-12-07T19:08:30Z"
+  "total_clones": 585,
+  "total_downloads": 5,
+  "last_updated": "2026-12-15T01:28:48Z"
 }
