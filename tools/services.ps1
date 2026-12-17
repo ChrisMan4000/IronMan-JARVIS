@@ -31,7 +31,7 @@ $services = @($services | ForEach-Object { $_.Process = $null; $_.Fails = 0; $_.
 
 # 2026-12-17: "Running now" list in this window: every program, server and model of Jarvis, and the speech engines.
 # Shown when all is up (at the latest after 15 minutes) and again whenever something changes (checked every 10 s).
-$statusFirst = $false; $statusUntil = (Get-Date).AddMinutes(15); $statusLast = ''; $statusNext = Get-Date
+$statusTop = $null; $statusRows = 0; $statusFirst = $false; $statusUntil = (Get-Date).AddMinutes(15); $statusLast = ''; $statusNext = Get-Date
 function Get-JarvisStatus {
   $cfgText = ''; try { $cfgText = [System.IO.File]::ReadAllText((Join-Path $JarvisConfigDir 'config.toml')) } catch { $cfgText = '' }
   $sp = (Get-SpeechBlock $cfgText).Groups[1].Value
@@ -77,16 +77,35 @@ function Get-JarvisStatus {
   return [pscustomobject]@{ Lines = $lines; Ready = $ready }
 }
 function Show-JarvisStatus {
-  # prints the list when it is first complete, and after that only when a line changed
+  # prints the list when it is first complete; after that the SAME block is redrawn in place when a line changed
+  # (2026-12-17: it was printed again below each time). Printed anew only if it no longer fits where it was.
   $st = Get-JarvisStatus
   $text = $st.Lines -join "`n"
   if (-not $script:statusFirst) { if (-not $st.Ready -and (Get-Date) -lt $statusUntil) { return }; $script:statusFirst = $true }
   if ($text -eq $script:statusLast) { return }
   $script:statusLast = $text
-  Write-Host ''
-  Write-Host ("Running now ({0:HH:mm}):" -f (Get-Date)) -ForegroundColor Cyan
-  foreach ($l in $st.Lines) { if ($l -eq 'Speech engines:') { Write-Host $l -ForegroundColor Cyan } elseif ($l -match 'STOPPED|NOT ready|not running') { Write-Host $l -ForegroundColor Yellow } else { Write-Host $l } }
-  Write-Host ''
+  $rows = @(("Running now (updated {0:HH:mm}):" -f (Get-Date))) + $st.Lines
+  $w = 120; try { $w = [Math]::Max(40, [Console]::BufferWidth - 1) } catch { $w = 120 }
+  $inPlace = $false
+  try {
+    $top = $script:statusTop
+    $inPlace = ($null -ne $top) -and ($rows.Count -le $script:statusRows) -and ($top -ge 0) -and ($top + $script:statusRows -le [Console]::CursorTop)
+  } catch { $inPlace = $false }
+  if ($inPlace) {
+    $back = [Console]::CursorTop; $backLeft = [Console]::CursorLeft
+    [Console]::SetCursorPosition(0, $script:statusTop)
+  } else {
+    Write-Host ''
+    try { $script:statusTop = [Console]::CursorTop } catch { $script:statusTop = $null }
+    $script:statusRows = $rows.Count
+  }
+  for ($i = 0; $i -lt $script:statusRows; $i++) {
+    $l = if ($i -lt $rows.Count) { [string]$rows[$i] } else { '' }
+    if ($l.Length -gt $w) { $l = $l.Substring(0, $w) }
+    $c = if ($i -eq 0 -or $l -eq 'Speech engines:') { 'Cyan' } elseif ($l -match 'STOPPED|NOT ready|not running') { 'Yellow' } else { 'Gray' }
+    Write-Host $l.PadRight($w) -ForegroundColor $c
+  }
+  if ($inPlace) { [Console]::SetCursorPosition($backLeft, $back) } else { Write-Host '' }
 }
 
 function Stop-JarvisHelper {
