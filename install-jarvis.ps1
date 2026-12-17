@@ -16,7 +16,7 @@ param(
   [string]$ModelId = '',        # an LM Studio model that is already installed
   [string]$OnlineModel = '',    # optional: Hugging Face repo found by tools\model-search.ps1 (tested after the download; on failure the choice above is used)
   [string]$WhisperModel = '',   # speech recognition size: tiny|base|small|medium|large-v3 (empty = recommended for this PC, see tools\voice-setup.ps1)
-  [string]$TtsChoice = '',      # voice: kokoro|chatterbox (= Multilingual V3)|chatterbox-v2|chatterbox-turbo (English only) (empty = kokoro; plain PowerShell use asks)
+  [string]$TtsChoice = '',      # voice: kokoro|chatterbox (= Multilingual V3)|chatterbox-v2|chatterbox-turbo (English only)|live (Qwen live voice only) (empty = kokoro; plain PowerShell use asks)
   [string]$VoiceClip = '',      # optional clip of your OWN voice for Chatterbox
   [string]$City = '',           # home city for the HUD weather (tools\set-home-city.ps1); empty = keep / ask in plain PowerShell
   [string]$ApiProvider = '',    # anthropic|openai|google|other = the AI runs at that provider instead of LM Studio
@@ -798,7 +798,7 @@ $liveDir = Join-Path $Repo 'tools\voice-engine'
 $livePy = Join-Path $liveDir '.venv\Scripts\python.exe'
 $useLive = $false
 if (Test-Path (Join-Path $liveDir 'install.ps1')) {
-  if ($FromWizard) { $useLive = [bool]$WantLiveVoice }
+  if ($FromWizard) { $useLive = [bool]$WantLiveVoice -or $TtsChoice -eq 'live' }
   elseif ((Find-NvidiaSmi) -and -not (Test-Path $livePy)) { $useLive = Get-Consent "Install the live voice (streaming voice you can talk over; NVIDIA graphics card, about 16 GB download, see tools\voice-engine\README.md)?" }
 }
 if ($useLive -and (Test-Path $livePy)) { Write-Host "  Live voice already installed, skipped." -ForegroundColor Green }
@@ -815,6 +815,12 @@ elseif ($useLive -and -not (Find-NvidiaSmi)) {
   else {
     Write-Host "  Live voice did not install completely (code $liveRc). Jarvis works without it; to retry run: powershell -ExecutionPolicy Bypass -File tools\voice-engine\install.ps1" -ForegroundColor Yellow
     Write-JarvisLog "live voice install failed with code $liveRc"
+    if ($TtsChoice -eq 'live') {
+      # the live voice was the only voice: without it Jarvis would be mute, so the small Kokoro voice is set up instead
+      Write-Host "  Setting up the small Kokoro voice instead, so Jarvis can speak." -ForegroundColor Yellow
+      & "$Repo\tools\voice-setup.ps1" -Repo $Repo -Whisper $WhisperModel -Tts 'kokoro' -LlmGB $llmGB
+      $useLive = $false
+    }
   }
 }
 # the HUD speaks with the voice chosen in the wizard: QWEN LIVE only when the live voice was ticked, else the voice of step 8

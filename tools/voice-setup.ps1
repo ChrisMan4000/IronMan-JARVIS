@@ -8,7 +8,7 @@
 param(
   [string]$Repo = '',
   [string]$Whisper = '',        # tiny | base | small | medium | large-v3 (empty = recommendation)
-  [string]$Tts = '',            # kokoro | chatterbox (= Multilingual V3) | chatterbox-v2 | chatterbox-turbo (English only) (empty = kokoro, or asks with -Ask)
+  [string]$Tts = '',            # kokoro | chatterbox (= Multilingual V3) | chatterbox-v2 | chatterbox-turbo (English only) | live (Qwen live voice only: no server voice) (empty = kokoro, or asks with -Ask)
   [string]$VoiceClip = '',      # optional .wav/.mp3/.flac of YOUR OWN voice for Chatterbox
   [double]$LlmGB = -1,          # size of the language model sharing the graphics card (-1 = guess)
   [switch]$Ask,                 # ask the questions in the console
@@ -92,7 +92,7 @@ try {
     Write-Host ("  Your PC: no NVIDIA GPU found, RAM {0} GB. Speech recognition runs on the processor; the Chatterbox voice needs an NVIDIA GPU." -f $hw.Ram)
   }
   if ($Whisper -and ($JarvisWhisperIds -notcontains $Whisper)) { Write-Host "  Unknown Whisper size '$Whisper', using the recommendation." -ForegroundColor Yellow; $Whisper = '' }
-  if ($Tts -and ($JarvisVoiceBackends -notcontains $Tts)) { Write-Host "  Unknown voice '$Tts', using the recommendation." -ForegroundColor Yellow; $Tts = '' }
+  if ($Tts -and $Tts -ne 'live' -and ($JarvisVoiceBackends -notcontains $Tts)) { Write-Host "  Unknown voice '$Tts', using the recommendation." -ForegroundColor Yellow; $Tts = '' }
 
   # ---------- 2. choices ----------
   if ($Ask -and -not $Whisper) {
@@ -137,6 +137,7 @@ try {
     }
   }
   if (-not $Tts) { $Tts = 'kokoro' }
+  if ($Tts -eq 'live' -and -not $hw.Nvidia) { Write-Host "  The live voice needs an NVIDIA GPU. Using Kokoro instead." -ForegroundColor Yellow; $Tts = 'kokoro' }
   if ($Tts -like 'chatterbox*' -and -not $hw.Nvidia) { Write-Host "  Chatterbox needs an NVIDIA GPU. Using Kokoro instead." -ForegroundColor Yellow; $Tts = 'kokoro' }
   # Chatterbox model: v3 (Multilingual V3, plain 'chatterbox'), v2 or turbo; saved for the HUD in hud-settings.json (tts_model)
   $cbModel = 'v3'; if ($Tts -eq 'chatterbox-v2') { $cbModel = 'v2' } elseif ($Tts -eq 'chatterbox-turbo') { $cbModel = 'turbo' }
@@ -173,9 +174,15 @@ try {
   }
   if ($res -notmatch 'WHISPER_OK') { Write-Host "  The speech recognition test failed (internet?). The setting is saved anyway; Jarvis tries again on first use." -ForegroundColor Yellow }
 
-  Write-VoiceStep "Voice: downloading the Kokoro voice (about 0.3 GB)"
-  uv run --no-sync python -c "from huggingface_hub import snapshot_download; snapshot_download('hexgrad/Kokoro-82M'); print('voice model ready')"
-  if ($LASTEXITCODE -ne 0) { Write-Host "  Kokoro download failed. The first spoken answer will try again." -ForegroundColor Yellow }
+  # 2026-12-17: ONE voice only, no backup: Kokoro is downloaded only when it is the choice (or Chatterbox failed below);
+  # 'live' = the Qwen live voice (installed later by install-jarvis.ps1) and no server voice at all
+  function Get-KokoroVoice {
+    Write-VoiceStep "Voice: downloading the Kokoro voice (about 0.3 GB)"
+    uv run --no-sync python -c "from huggingface_hub import snapshot_download; snapshot_download('hexgrad/Kokoro-82M'); print('voice model ready')"
+    if ($LASTEXITCODE -ne 0) { Write-Host "  Kokoro download failed. The first spoken answer will try again." -ForegroundColor Yellow }
+  }
+  if ($Tts -eq 'kokoro') { Get-KokoroVoice }
+  if ($Tts -eq 'live') { Write-Host "  Voice: the Qwen live voice only (installed in a later step), no other voice." -ForegroundColor Green }
 
   $voiceId = ''
   if ($Tts -like 'chatterbox*') {
@@ -224,6 +231,7 @@ try {
     if ($res -notmatch 'CHATTERBOX_OK') {
       Write-Host "  Chatterbox did not work on this PC (see the lines above). Using Kokoro instead. You can try again later with: powershell -ExecutionPolicy Bypass -File tools\voice-setup.ps1 -Ask" -ForegroundColor Yellow
       $Tts = 'kokoro'
+      Get-KokoroVoice
     } elseif ($VoiceClip) {
       if ((Test-Path -LiteralPath $VoiceClip) -and ($VoiceClip -match '\.(wav|mp3|flac)$')) {
         try {
@@ -245,10 +253,10 @@ try {
     $c = Merge-SpeechValue -text $c -key 'model' -value $Whisper
     $c = Merge-SpeechValue -text $c -key 'device' -value $device
     $c = Merge-SpeechValue -text $c -key 'compute_type' -value $compute
-    $backend = $Tts; if ($Tts -like 'chatterbox*') { $backend = 'chatterbox' }
+    $backend = $Tts; if ($Tts -like 'chatterbox*') { $backend = 'chatterbox' } elseif ($Tts -eq 'live') { $backend = 'none' }   # none = the Jarvis server has no voice of its own
     $c = Merge-SpeechValue -text $c -key 'tts_backend' -value $backend
     if ($backend -eq 'chatterbox') { $c = Merge-SpeechValue -text $c -key 'voice_id' -value $voiceId }
-    elseif ($cur -ne 'kokoro') { $c = Merge-SpeechValue -text $c -key 'voice_id' -value 'am_adam' }
+    elseif ($backend -eq 'kokoro' -and $cur -ne 'kokoro') { $c = Merge-SpeechValue -text $c -key 'voice_id' -value 'am_adam' }
     [System.IO.File]::WriteAllText($cfgFile, $c, $Utf8)
     Write-Host "  Saved to $cfgFile (backup of the old file: config.toml.before-voice)" -ForegroundColor Green
   } else { Write-Host "  No settings file found at $cfgFile - voice settings not saved." -ForegroundColor Yellow }

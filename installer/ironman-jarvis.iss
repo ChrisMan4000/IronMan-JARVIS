@@ -59,6 +59,7 @@ const
   CText   = $F5E9BF;   { #bfe9f5 }
   K1Text  = 'Kokoro   (one size only, 82 million parameters; light, runs on any PC, about 0.3 GB)';
   K2Text  = 'Chatterbox   (more natural, can copy a voice; NVIDIA graphics card, 3-4 GB graphics memory, several GB download)';
+  K3Text  = 'Qwen live voice   (you can talk over Jarvis, starts speaking fastest; NVIDIA only, about 16 GB download)';
   CbText1 = 'Multilingual V3   (newest, 23 languages, about 4 GB graphics memory)';
   CbText2 = 'Multilingual V2   (older weights, 23 languages, about 4 GB graphics memory)';
   CbText3 = 'Turbo   (English only, lighter and faster, about 3 GB graphics memory)';
@@ -103,10 +104,9 @@ var
   WsEngineEdit: TNewEdit;
   ClipBtn, RagDocsBtn, RagIndexBtn: TNewButton;
   TadoNewBtn, TadoSkipBtn: TNewButton;
-  HueCheck, TadoCheck, SonosCheck, WakeCheck, RagCheck, VoiceCheck, LiveVoiceCheck: TNewCheckBox;
-  LiveVoiceLbl: TControl;
+  HueCheck, TadoCheck, SonosCheck, WakeCheck, RagCheck, VoiceCheck: TNewCheckBox;
   HueIpEdit, SonosIpEdit, KeyEdit, CityEdit, RagDocsEdit, RagIndexEdit: TNewEdit;
-  RbExist, RbT1, RbT2, RbT3, RbSkip, VoiceRbKokoro, VoiceRbChatterbox: TNewRadioButton;
+  RbExist, RbT1, RbT2, RbT3, RbSkip, VoiceRbKokoro, VoiceRbChatterbox, VoiceRbLive: TNewRadioButton;
   ModelCombo, WhisperCombo, CbCombo: TNewComboBox;
   ClipEdit: TNewEdit;
   ClipHint, ModelTip: TNewStaticText;
@@ -632,7 +632,7 @@ begin
   { voice for the answers (Kokoro or Chatterbox) }
   TtsPage := NewPage(VoicePage.ID, 'Voice', 'How Jarvis sounds when it answers.');
   Y := 0;
-  AddText(TtsPage, Y, 'Kokoro is small and runs on every PC. Chatterbox sounds more natural and can copy a voice from a clip, but needs an NVIDIA graphics card and a long download. Change voice and model later in the HUD settings (gear). The best choice for your PC is marked.', CText, False);
+  AddText(TtsPage, Y, 'Pick ONE voice; only that one is installed. Kokoro is small and runs on every PC. Chatterbox sounds more natural and can copy a voice from a clip. The Qwen live voice lets you talk over Jarvis. Both need an NVIDIA graphics card. The best choice for your PC is marked.', CText, False);
   AddLink(TtsPage, Y, 'Kokoro', 'https://huggingface.co/hexgrad/Kokoro-82M');
   AddLink(TtsPage, Y, 'Chatterbox', 'https://github.com/resemble-ai/chatterbox');
   VoiceRbKokoro := AddRadio(TtsPage, Y, K1Text);
@@ -665,10 +665,9 @@ begin
   ClipBtn.OnClick := @ClipBrowseClick;
   ClipEdit.Width := ClipBtn.Left - ClipEdit.Left - ScaleX(8);
   Y := Y + ScaleY(30);
-  { optional live voice engine (tools\voice-engine): only shown when an NVIDIA card was found, default off }
-  LiveVoiceCheck := AddCheck(TtsPage, Y, 'Also install the live voice (Qwen, NVIDIA only, about 16 GB): talk over Jarvis');
-  LiveVoiceLbl := TtsPage.Surface.Controls[TtsPage.Surface.ControlCount - 1];
-  LiveVoiceCheck.Visible := False; LiveVoiceLbl.Visible := False;
+  { 2026-12-17: the live voice engine (tools\voice-engine) is the third choice, not an extra: one voice, no backup }
+  VoiceRbLive := AddRadio(TtsPage, Y, K3Text);
+  VoiceRbLive.OnClick := @ModelRadioClick;
 
   { wake word }
   WakePage := NewPage(TtsPage.ID, 'Wake word (optional)', 'Say "Hey Jarvis" to start talking.');
@@ -1053,8 +1052,11 @@ begin
   if not HasNvidia then SetRadioText(VoiceRbChatterbox, K2Text + '   (not possible: no NVIDIA card found)');
   VoiceRbChatterbox.Checked := (Pos('chatterbox', RecTts) = 1) and HasNvidia;
   VoiceRbKokoro.Checked := not VoiceRbChatterbox.Checked;
-  LiveVoiceCheck.Visible := HasNvidia; LiveVoiceLbl.Visible := HasNvidia;
-  if not HasNvidia then LiveVoiceCheck.Checked := False;
+  SetRadioText(VoiceRbLive, K3Text);
+  VoiceRbLive.Enabled := HasNvidia;
+  SetRadioLook(VoiceRbLive);
+  if not HasNvidia then SetRadioText(VoiceRbLive, K3Text + '   (not possible: no NVIDIA card found)');
+  VoiceRbLive.Checked := False;
   ModelRadioClick(nil);
 end;
 
@@ -1186,8 +1188,8 @@ begin
     if Trim(ClipEdit.Text) <> '' then S := S + ', your own voice clip';
     S := S + NewLine;
   end
+  else if VoiceRbLive.Checked then S := S + Space + 'Voice: Qwen live voice (about 16 GB, can take long)' + NewLine
   else S := S + Space + 'Voice: Kokoro' + NewLine;
-  if LiveVoiceCheck.Checked and LiveVoiceCheck.Visible then S := S + Space + 'Live voice (Qwen3-TTS, about 16 GB, can take long)' + NewLine;
   if RagCheck.Checked then S := S + Space + 'Document search (Big RAG)' + NewLine + Space + Space + 'documents: ' + Trim(RagDocsEdit.Text) + NewLine + Space + Space + 'index: ' + Trim(RagIndexEdit.Text) + NewLine;
   if WsEngineName() <> '' then S := S + Space + 'Web search: ' + WsEngineName() + NewLine;
   if Trim(CityEdit.Text) <> '' then S := S + Space + 'City (weather): ' + Trim(CityEdit.Text) + NewLine;
@@ -1249,7 +1251,6 @@ begin
   if TadoCheck.Checked then Opts := Opts + ' -WantTado';
   if SonosCheck.Checked then Opts := Opts + ' -WantSonos -SonosIp ''' + Trim(SonosIpEdit.Text) + '''';
   if WakeCheck.Checked then Opts := Opts + ' -WantWake';
-  if LiveVoiceCheck.Checked and LiveVoiceCheck.Visible then Opts := Opts + ' -WantLiveVoice';
   if RagCheck.Checked then Opts := Opts + ' -WantRag -RagDocsDir ''' + PsQuote(Trim(RagDocsEdit.Text)) + ''' -RagIndexDir ''' + PsQuote(Trim(RagIndexEdit.Text)) + '''';
   if OxxifyCheck.Checked then Opts := Opts + ' -WantOxxify -OxxifyIp ''' + Trim(OxxifyIpEdit.Text) + '''';
   if Trim(OpenNameEdit.Text) <> '' then Opts := Opts + ' -WantOpenDevice -OpenName ''' + PsQuote(Trim(OpenNameEdit.Text)) + ''' -OpenAddr ''' + PsQuote(Trim(OpenAddrEdit.Text)) + ''' -OpenWhat ''' + PsQuote(Trim(OpenWhatEdit.Text)) + '''';
@@ -1275,6 +1276,7 @@ begin
       Opts := Opts + ' -VoiceClip ''' + Clip + '''';
     end;
   end
+  else if VoiceRbLive.Checked then Opts := Opts + ' -TtsChoice ''live'' -WantLiveVoice'
   else Opts := Opts + ' -TtsChoice ''kokoro''';
   CityArg := Trim(CityEdit.Text);
   if CityArg <> '' then

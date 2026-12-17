@@ -53,6 +53,10 @@ def get_tts_backend(
     from openjarvis.core.registry import TTSRegistry
 
     seen = attempted if attempted is not None else set()
+    if preferred == "none":
+        # speech.tts_backend = "none": only the live voice engine speaks
+        # (tools/voice-engine); no server voice, and no fallback download
+        return None
 
     for key in dict.fromkeys((preferred, *TTS_BACKEND_ORDER)):
         if not key or key in seen:

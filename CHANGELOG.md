@@ -36,6 +36,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   their models are loaded, and which voice the HUD uses). It shows when all is
   up and again whenever something changes. The live voice service is called
   `qwen-voice-8767` (log files `qwen-voice-8767.*.log`).
+- **Installer:** the voice page is one choice: Kokoro, Chatterbox OR the Qwen
+  live voice. Only the chosen voice is installed (no Kokoro backup next to
+  Chatterbox; with the live voice the server has no voice, `tts_backend =
+  "none"`). If the live voice fails to install, Kokoro is set up instead.
 - **Installer:** "Set up phone access" on the last page (only while it is not
   set up yet).
 - **Live voice:** cloned clip voices speak at temperature 0.7 (was 0.9), so one

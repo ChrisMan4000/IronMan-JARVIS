@@ -64,7 +64,8 @@ function Get-JarvisStatus {
   $sttState = if (-not $sh) { 'server not up yet' } elseif ($sh.available) { 'loaded' } else { 'NOT ready: ' + $sh.reason }
   $lines += '  {0,-20} Whisper {1} on the {2} ({3}) - {4}' -f 'Speech recognition', (& $val 'model'), $where, (& $val 'compute_type'), $sttState
   $ttsState = if (-not $sh) { 'server not up yet' } elseif ($sh.tts_loaded) { 'loaded' } elseif ($useLive) { 'not loaded (the HUD uses the live voice)' } else { 'not loaded yet (loads with the first answer)' }
-  $lines += '  {0,-20} {1}, voice {2} - {3}' -f 'Server voice', $ttsTxt, $voiceName, $ttsState
+  if ($tts -eq 'none') { $lines += '  {0,-20} none (chosen in the installer: only the Qwen live voice speaks)' -f 'Server voice' }
+  else { $lines += '  {0,-20} {1}, voice {2} - {3}' -f 'Server voice', $ttsTxt, $voiceName, $ttsState }
   if ($liveWanted) {
     $lc = ''; try { $lc = [System.IO.File]::ReadAllText((Join-Path $root 'tools\voice-engine\config.toml')) } catch { $lc = '' }
     $lstt = [regex]::Match($lc, '(?ms)^\[stt\].*?^model[ \t]*=[ \t]*"([^"]*)"').Groups[1].Value
