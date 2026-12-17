@@ -816,12 +816,8 @@ elseif ($useLive -and -not (Find-NvidiaSmi)) {
   else {
     Write-Host "  Live voice did not install completely (code $liveRc). Jarvis works without it; to retry run: powershell -ExecutionPolicy Bypass -File tools\voice-engine\install.ps1" -ForegroundColor Yellow
     Write-JarvisLog "live voice install failed with code $liveRc"
-    if ($TtsChoice -eq 'live') {
-      # the live voice was the only voice: without it Jarvis would be mute, so the small Kokoro voice is set up instead
-      Write-Host "  Setting up the small Kokoro voice instead, so Jarvis can speak." -ForegroundColor Yellow
-      & "$Repo\tools\voice-setup.ps1" -Repo $Repo -Whisper $WhisperModel -Tts 'kokoro' -LlmGB $llmGB
-      $useLive = $false
-    }
+    # 2026-12-17: no Kokoro stand-in when the live voice was the choice (one voice only): Jarvis stays without a voice until the retry works
+    if ($TtsChoice -eq 'live') { Write-Host "  Jarvis has no voice until the live voice is installed: run the line above (its log: %USERPROFILE%\.openjarvis\logs\live-voice-install.log)." -ForegroundColor Yellow }
   }
 }
 # the HUD speaks with the voice chosen in the wizard: QWEN LIVE only when the live voice was ticked, else the voice of step 8

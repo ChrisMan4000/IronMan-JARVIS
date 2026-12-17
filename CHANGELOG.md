@@ -39,7 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Installer:** the voice page is one choice: Kokoro, Chatterbox OR the Qwen
   live voice. Only the chosen voice is installed (no Kokoro backup next to
   Chatterbox; with the live voice the server has no voice, `tts_backend =
-  "none"`). If the live voice fails to install, Kokoro is set up instead.
+  "none"`, no Kokoro at all, also not as a stand-in when the live voice fails).
 - **Installer:** the live voice install writes every line to
   `logs\live-voice-install.log` and names the step that stopped (it said only
   "code 1"); calmer uv repair message, no hardlink warning, no npm audit line.
