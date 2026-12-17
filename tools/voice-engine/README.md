@@ -13,7 +13,7 @@ Tick **Live voice** in the installer (shown on PCs with an NVIDIA GPU), or run o
 It makes its own `.venv` here (about 6 GB with CUDA torch). The voice models (about 10 GB) download on first start. Needs about 8 GB of free GPU memory next to the language model.
 
 ## Use
-Jarvis starts the engine itself (`tools\services.ps1`, log `%USERPROFILE%\.openjarvis\logs\voice-8767.err.log`). In the HUD: gear > **VOICE** > **ENGINE: QWEN LIVE**, then pick a voice (designed, 9 Qwen characters, or any clip in `%USERPROFILE%\.openjarvis\voices`, cloned) and a style (dramatic, calm, whisper, butler, your own...). Clip voices keep the style of their recording. **MORE** has start speed, interrupt sensitivity and stop words. CHATTERBOX switches back to the old voice.
+Jarvis starts the engine itself (`tools\services.ps1`, log `%USERPROFILE%\.openjarvis\logs\qwen-voice-8767.err.log`). In the HUD: gear > **VOICE** > **ENGINE: QWEN LIVE**, then pick a voice (designed, 9 Qwen characters, or any clip in `%USERPROFILE%\.openjarvis\voices`, cloned) and a style (dramatic, calm, whisper, butler, your own...). Clip voices keep the style of their recording. **MORE** has start speed, interrupt sensitivity and stop words. CHATTERBOX switches back to the old voice.
 
 ## Files
 `jarvis_voice/hud_server.py` (HUD service, port 8767), `engine.py` (barge-in loop), `tts.py`, `stt.py`, `vad.py`, `aec.py`, `audio.py`; HUD side: `frontend/public/hud-voice2.js`. Settings: `config.toml`. Tests: `.venv\Scripts\python.exe -m pytest tests -q`. Stand-alone test without the HUD: `start.ps1 -Type`.

@@ -31,6 +31,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   LM Studio and the model (on a slow PC the model load took so long that the
   HUD never opened). Every start step and a stopped start are noted in
   `logs\scripts.log`.
+- **Services tab:** a "Running now" list of everything Jarvis runs (server,
+  LM Studio and its model, each helper program, the speech engines and whether
+  their models are loaded, and which voice the HUD uses). It shows when all is
+  up and again whenever something changes. The live voice service is called
+  `qwen-voice-8767` (log files `qwen-voice-8767.*.log`).
 - **Installer:** "Set up phone access" on the last page (only while it is not
   set up yet).
 - **Live voice:** cloned clip voices speak at temperature 0.7 (was 0.9), so one

@@ -1068,9 +1068,16 @@ async def speech_health(request: Request):
         if callable(last_error):
             reason = last_error()
 
+    # loaded = the model is in memory now (both load lazily on first use); read by
+    # tools/services.ps1 for its "Running now" list, without loading anything
+    tts = getattr(request.app.state, "tts_backend", None)
+    tts_loaded = bool(getattr(request.app.state, "tts_resolved", False) and tts)
     return {
         "available": available,
         "backend": backend.backend_id,
+        "stt_loaded": getattr(backend, "_model", None) is not None,
+        "tts_loaded": tts_loaded,
+        "tts_backend": getattr(tts, "backend_id", None) if tts_loaded else None,
         **({"reason": reason} if reason else {}),
     }
 

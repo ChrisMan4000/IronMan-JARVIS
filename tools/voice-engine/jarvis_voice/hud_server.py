@@ -68,7 +68,7 @@ def all_voices(cfg):
 
 
 def log(*a):
-    """With time, written at once (stdout goes to ~/.openjarvis/logs/voice-8767.out.log)."""
+    """With time, written at once (stdout goes to ~/.openjarvis/logs/qwen-voice-8767.out.log)."""
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 

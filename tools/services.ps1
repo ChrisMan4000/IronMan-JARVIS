@@ -1,6 +1,7 @@
 # Jarvis services supervisor: runs the helper programs hidden in ONE terminal tab (started by start-jarvis.ps1) and restarts any that stop.
 # Services: helper 8765 (hwstats.py), HUD web server 5173 (Vite), wake word 8766 (only if set up), backup watcher (only if present),
-# LAN gateway 8443 (only after tools\setup-remote-access.ps1). Logs: %USERPROFILE%\.openjarvis\logs (one .out.log and .err.log per service).
+# LAN gateway 8443 (only after tools\setup-remote-access.ps1), Qwen live voice 8767 (only if installed).
+# It prints a "Running now" list (servers, models, speech engines) when all is up and again whenever something changes. Logs: %USERPROFILE%\.openjarvis\logs (one .out.log and .err.log per service).
 # Stop everything with tools\stop-jarvis.ps1. Try it without starting anything: powershell -File tools\services.ps1 -WhatIf
 [CmdletBinding(SupportsShouldProcess = $true)]
 param()
@@ -20,7 +21,7 @@ $wakePy = "$root\tools\npu\.venv\Scripts\python.exe"
 if (Test-WakeWordReady "$root\tools\npu") { $services += @{ Name = 'wake-8766'; File = $wakePy; Arguments = 'wake_service.py'; Folder = "$root\tools\npu" } }
 $services += @{ Name = 'vite-5173'; File = 'cmd.exe'; Arguments = '/c npm run dev'; Folder = "$root\frontend" }
 $voicePy = "$root\tools\voice-engine\.venv\Scripts\python.exe"
-if (Test-Path $voicePy) { $services += @{ Name = 'voice-8767'; File = $voicePy; Arguments = '-m jarvis_voice.hud_server'; Folder = "$root\tools\voice-engine" } }   # optional live voice (NVIDIA), only after tools\voice-engine\install.ps1
+if (Test-Path $voicePy) { $services += @{ Name = 'qwen-voice-8767'; File = $voicePy; Arguments = '-m jarvis_voice.hud_server'; Folder = "$root\tools\voice-engine" } }   # optional live voice (NVIDIA), only after tools\voice-engine\install.ps1
 $gwDir = Join-Path $JarvisConfigDir 'gateway'
 if (Test-Path (Join-Path $gwDir 'auth.json')) {   # optional LAN/phone gateway, only after a password was set
   if ((Test-Path (Join-Path $gwDir 'cert.pem')) -and (Test-Path (Join-Path $gwDir 'key.pem'))) { $services += @{ Name = 'gateway-8443'; File = 'uv'; Arguments = 'run --no-sync python tools\gateway.py'; Folder = $root } }
@@ -28,34 +29,63 @@ if (Test-Path (Join-Path $gwDir 'auth.json')) {   # optional LAN/phone gateway, 
 }
 $services = @($services | ForEach-Object { $_.Process = $null; $_.Fails = 0; $_.Since = Get-Date; $_.GaveUp = $false; [pscustomobject]$_ })
 
-# 2026-12-17: which speech engines run, shown once in this window when they are up (the Services tab is the place people look)
-$speechShown = $false; $speechUntil = (Get-Date).AddMinutes(15)
-function Show-SpeechEngine {
+# 2026-12-17: "Running now" list in this window: every program, server and model of Jarvis, and the speech engines.
+# Shown when all is up (at the latest after 15 minutes) and again whenever something changes (checked every 10 s).
+$statusFirst = $false; $statusUntil = (Get-Date).AddMinutes(15); $statusLast = ''; $statusNext = Get-Date
+function Get-JarvisStatus {
   $cfgText = ''; try { $cfgText = [System.IO.File]::ReadAllText((Join-Path $JarvisConfigDir 'config.toml')) } catch { $cfgText = '' }
   $sp = (Get-SpeechBlock $cfgText).Groups[1].Value
   $val = { param($k) [regex]::Match($sp, '(?m)^[ \t]*' + $k + '[ \t]*=[ \t]*"([^"]*)"').Groups[1].Value }
   $hud = $null; try { $hud = [System.IO.File]::ReadAllText((Join-Path $JarvisConfigDir 'hud-settings.json')) | ConvertFrom-Json } catch { $hud = $null }
-  $srv = $null; try { $srv = Invoke-RestMethod "http://127.0.0.1:$JarvisServerPort/v1/speech/health" -TimeoutSec 2 } catch { $srv = $null }
-  $live = $null; if ($voicePy -and (Test-Path $voicePy)) { try { $live = Invoke-RestMethod 'http://127.0.0.1:8767/status' -TimeoutSec 2 } catch { $live = $null } }
+  $srvUp = $false; try { Invoke-RestMethod "http://127.0.0.1:$JarvisServerPort/health" -TimeoutSec 2 | Out-Null; $srvUp = $true } catch { $srvUp = $false }
+  $sh = $null; if ($srvUp) { try { $sh = Invoke-RestMethod "http://127.0.0.1:$JarvisServerPort/v1/speech/health" -TimeoutSec 5 } catch { $sh = $null } }
   $liveWanted = [bool]($voicePy -and (Test-Path $voicePy))
-  if (-not $srv -or ($liveWanted -and (-not $live -or $live.status -ne 'ready'))) { return $false }   # not all up yet: try again in 5 s
+  $live = $null; if ($liveWanted) { try { $live = Invoke-RestMethod 'http://127.0.0.1:8767/status' -TimeoutSec 2 } catch { $live = $null } }
+  $lmModel = $null; $lmUp = $false
+  try {
+    $d = (Invoke-RestMethod "http://127.0.0.1:$JarvisLmStudioPort/api/v0/models" -TimeoutSec 2).data; $lmUp = $true
+    $lmModel = @($d | Where-Object { $_.state -eq 'loaded' } | ForEach-Object { if ($_.loaded_context_length) { "$($_.id) (context $($_.loaded_context_length))" } else { $_.id } }) -join ', '
+  } catch { $lmUp = $false }
+  $lines = @()
+  $lines += '  {0,-20} {1}' -f 'Jarvis server 8000', $(if ($srvUp) { 'running (own tab "Jarvis Server")' } else { 'starting / not running' })
+  $lines += '  {0,-20} {1}' -f 'LM Studio 1234', $(if (-not $lmUp) { 'not running' } elseif ($lmModel) { 'running, model ' + $lmModel } else { 'running, no model loaded' })
+  foreach ($s in $services) {
+    $st = if ($s.GaveUp) { 'STOPPED, keeps failing (see its .err.log)' } elseif ($s.Process -and -not $s.Process.HasExited) { 'running' } else { 'restarting' }
+    if ($s.Name -eq 'qwen-voice-8767' -and $st -eq 'running') { $st = if ($live) { "running, $($live.status), voice $($live.voice)" } else { 'running, loading' } }
+    if ($s.Name -eq 'vite-5173' -and $st -eq 'running') { $st = 'running (HUD: http://localhost:5173/hud.html)' }
+    $lines += '  {0,-20} {1}' -f $s.Name, $st
+  }
   $dev = & $val 'device'; $where = if ($dev -eq 'cuda') { 'graphics card' } else { 'processor' }
   $tts = & $val 'tts_backend'; $vid = & $val 'voice_id'
   $ttsTxt = switch ($tts) { 'chatterbox' { 'Chatterbox ' + $(if ($hud -and $hud.tts_model) { $hud.tts_model } else { 'v3' }) } 'kokoro' { 'Kokoro' } default { $tts } }
   $voiceName = if ($hud -and $hud.voice) { Split-Path ([string]$hud.voice) -Leaf } elseif ($vid) { Split-Path $vid -Leaf } else { 'built-in voice' }
-  Write-Host ''
-  Write-Host 'Speech engines:' -ForegroundColor Cyan
-  Write-Host ("  Speech recognition : Whisper {0} on the {1} ({2})" -f (& $val 'model'), $where, (& $val 'compute_type'))
-  Write-Host ("  Voice (server)     : {0}, voice {1}  -  {2}" -f $ttsTxt, $voiceName, $(if ($srv.available) { 'ready' } else { 'NOT ready: ' + $srv.reason }))
+  $useLive = $liveWanted -and (-not $hud -or $null -eq $hud.qv -or [bool]$hud.qv)
+  $lines += 'Speech engines:'
+  $sttState = if (-not $sh) { 'server not up yet' } elseif ($sh.available) { 'loaded' } else { 'NOT ready: ' + $sh.reason }
+  $lines += '  {0,-20} Whisper {1} on the {2} ({3}) - {4}' -f 'Speech recognition', (& $val 'model'), $where, (& $val 'compute_type'), $sttState
+  $ttsState = if (-not $sh) { 'server not up yet' } elseif ($sh.tts_loaded) { 'loaded' } elseif ($useLive) { 'not loaded (the HUD uses the live voice)' } else { 'not loaded yet (loads with the first answer)' }
+  $lines += '  {0,-20} {1}, voice {2} - {3}' -f 'Server voice', $ttsTxt, $voiceName, $ttsState
   if ($liveWanted) {
     $lc = ''; try { $lc = [System.IO.File]::ReadAllText((Join-Path $root 'tools\voice-engine\config.toml')) } catch { $lc = '' }
     $lstt = [regex]::Match($lc, '(?ms)^\[stt\].*?^model[ \t]*=[ \t]*"([^"]*)"').Groups[1].Value
-    Write-Host ("  Live voice (Qwen)  : ready, voice {0}, own Whisper {1} on the graphics card" -f $live.voice, $lstt)
+    $liveState = if ($live) { "$($live.status), voice $($live.voice), own Whisper $lstt on the graphics card" } else { 'not up yet' }
+    $lines += '  {0,-20} {1}' -f 'Live voice (Qwen)', $liveState
   }
-  $useLive = $liveWanted -and (-not $hud -or $null -eq $hud.qv -or [bool]$hud.qv)
-  Write-Host ("  The HUD speaks with: {0}  (HUD settings: VOICE > ENGINE)" -f $(if ($useLive) { 'QWEN LIVE' } else { $ttsTxt }))
+  $lines += '  {0,-20} {1}  (HUD settings: VOICE > ENGINE)' -f 'The HUD speaks with', $(if ($useLive) { 'QWEN LIVE' } else { $ttsTxt })
+  $ready = $srvUp -and $sh -and (-not $liveWanted -or ($live -and $live.status -eq 'ready'))
+  return [pscustomobject]@{ Lines = $lines; Ready = $ready }
+}
+function Show-JarvisStatus {
+  # prints the list when it is first complete, and after that only when a line changed
+  $st = Get-JarvisStatus
+  $text = $st.Lines -join "`n"
+  if (-not $script:statusFirst) { if (-not $st.Ready -and (Get-Date) -lt $statusUntil) { return }; $script:statusFirst = $true }
+  if ($text -eq $script:statusLast) { return }
+  $script:statusLast = $text
   Write-Host ''
-  return $true
+  Write-Host ("Running now ({0:HH:mm}):" -f (Get-Date)) -ForegroundColor Cyan
+  foreach ($l in $st.Lines) { if ($l -eq 'Speech engines:') { Write-Host $l -ForegroundColor Cyan } elseif ($l -match 'STOPPED|NOT ready|not running') { Write-Host $l -ForegroundColor Yellow } else { Write-Host $l } }
+  Write-Host ''
 }
 
 function Stop-JarvisHelper {
@@ -75,7 +105,7 @@ function Start-JarvisHelper {
     -RedirectStandardOutput "$log\$($Service.Name).out.log" -RedirectStandardError "$log\$($Service.Name).err.log"
   $null = $Service.Process.Handle   # PowerShell 5 only keeps the exit code when the handle was opened right away (it showed "exit " before)
   $Service.Since = Get-Date
-  Write-Host ("{0,-12} started, PID {1}" -f $Service.Name, $Service.Process.Id)
+  Write-Host ("{0,-16} started, PID {1}" -f $Service.Name, $Service.Process.Id)
 }
 
 Stop-JarvisHelper
@@ -101,7 +131,7 @@ try {
       Write-Host "$($s.Name) stopped (exit $($s.Process.ExitCode)), restarting$(if ($why) { '. Last error: ' + $why })" -ForegroundColor Yellow
       Start-JarvisHelper $s
     }
-    if (-not $speechShown -and (Get-Date) -lt $speechUntil) { try { $speechShown = Show-SpeechEngine } catch { $speechShown = $true; Write-JarvisLog "speech summary failed: $($_.Exception.Message)" } }
+    if ((Get-Date) -ge $statusNext) { $statusNext = (Get-Date).AddSeconds(10); try { Show-JarvisStatus } catch { Write-JarvisLog "status list failed: $($_.Exception.Message)" } }
   }
 } finally {
   Stop-JarvisHelper
