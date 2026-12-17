@@ -27,11 +27,11 @@ if (Test-Path (Join-Path $gwDir 'auth.json')) {   # optional LAN/phone gateway, 
   if ((Test-Path (Join-Path $gwDir 'cert.pem')) -and (Test-Path (Join-Path $gwDir 'key.pem'))) { $services += @{ Name = 'gateway-8443'; File = 'uv'; Arguments = 'run --no-sync python tools\gateway.py'; Folder = $root } }
   else { Write-Host "gateway-8443 not started: the certificate (cert.pem / key.pem) is missing in $gwDir. Run tools\setup-remote-access.ps1 once." -ForegroundColor Yellow }
 }
-$services = @($services | ForEach-Object { $_.Process = $null; $_.Fails = 0; $_.Since = Get-Date; $_.GaveUp = $false; [pscustomobject]$_ })
+$services = @($services | ForEach-Object { $_.Process = $null; $_.Fails = 0; $_.Since = Get-Date; $_.GaveUp = $false; $_.LastError = ''; [pscustomobject]$_ })
 
 # 2026-12-17: "Running now" list in this window: every program, server and model of Jarvis, and the speech engines.
-# Shown when all is up (at the latest after 15 minutes) and again whenever something changes (checked every 10 s).
-$statusTop = $null; $statusRows = 0; $statusFirst = $false; $statusUntil = (Get-Date).AddMinutes(15); $statusLast = ''; $statusNext = Get-Date
+# Drawn at once and redrawn IN PLACE whenever something changes (checked every 10 s, at once after a restart). Nothing else is printed.
+$statusTop = $null; $statusRows = 0; $statusLast = ''; $statusNext = Get-Date
 function Get-JarvisStatus {
   $cfgText = ''; try { $cfgText = [System.IO.File]::ReadAllText((Join-Path $JarvisConfigDir 'config.toml')) } catch { $cfgText = '' }
   $sp = (Get-SpeechBlock $cfgText).Groups[1].Value
@@ -50,7 +50,8 @@ function Get-JarvisStatus {
   $lines += '  {0,-20} {1}' -f 'Jarvis server 8000', $(if ($srvUp) { 'running (own tab "Jarvis Server")' } else { 'starting / not running' })
   $lines += '  {0,-20} {1}' -f 'LM Studio 1234', $(if (-not $lmUp) { 'not running' } elseif ($lmModel) { 'running, model ' + $lmModel } else { 'running, no model loaded' })
   foreach ($s in $services) {
-    $st = if ($s.GaveUp) { 'STOPPED, keeps failing (see its .err.log)' } elseif ($s.Process -and -not $s.Process.HasExited) { 'running' } else { 'restarting' }
+    $st = if ($s.GaveUp) { "STOPPED, keeps failing: $($s.LastError) (logs\$($s.Name).err.log)" } elseif ($s.Process -and -not $s.Process.HasExited) { 'running' } else { 'restarting' }
+    if ($st -eq 'running' -and $s.Fails -gt 0 -and $s.LastError) { $st = "running (restarted; last error: $($s.LastError))" }
     if ($s.Name -eq 'qwen-voice-8767' -and $st -eq 'running') { $st = if ($live) { "running, $($live.status), voice $($live.voice)" } else { 'running, loading' } }
     if ($s.Name -eq 'vite-5173' -and $st -eq 'running') { $st = 'running (HUD: http://localhost:5173/hud.html)' }
     $lines += '  {0,-20} {1}' -f $s.Name, $st
@@ -76,12 +77,22 @@ function Get-JarvisStatus {
   $ready = $srvUp -and $sh -and (-not $liveWanted -or ($live -and $live.status -eq 'ready'))
   return [pscustomobject]@{ Lines = $lines; Ready = $ready }
 }
+function Write-StatusLine([string]$Line) {
+  # "running", "ready" and "loaded" in green; STOPPED / NOT ready / not running / not up yet in yellow; the rest gray
+  $parts = [regex]::Split($Line, '(STOPPED|NOT ready|not running|not up yet|not loaded|(?<![A-Za-z])(?:running|ready|loaded)(?![A-Za-z]))')
+  foreach ($p in $parts) {
+    if ($p -eq '') { continue }
+    $c = if ($p -cmatch '^(running|ready|loaded)$') { 'Green' } elseif ($p -match '^(STOPPED|NOT ready|not running|not up yet)$') { 'Yellow' } else { 'Gray' }
+    Write-Host $p -NoNewline -ForegroundColor $c
+  }
+  Write-Host ''
+}
+
 function Show-JarvisStatus {
   # prints the list when it is first complete; after that the SAME block is redrawn in place when a line changed
   # (2026-12-17: it was printed again below each time). Printed anew only if it no longer fits where it was.
   $st = Get-JarvisStatus
   $text = $st.Lines -join "`n"
-  if (-not $script:statusFirst) { if (-not $st.Ready -and (Get-Date) -lt $statusUntil) { return }; $script:statusFirst = $true }
   if ($text -eq $script:statusLast) { return }
   $script:statusLast = $text
   $rows = @(("Running now (updated {0:HH:mm}):" -f (Get-Date))) + $st.Lines
@@ -95,6 +106,8 @@ function Show-JarvisStatus {
     $back = [Console]::CursorTop; $backLeft = [Console]::CursorLeft
     [Console]::SetCursorPosition(0, $script:statusTop)
   } else {
+    # the list got longer than the space it had: start the window afresh instead of printing a second list below
+    if ($null -ne $script:statusTop) { try { Clear-Host } catch { $null = $_ }; Write-Host $statusHeader -ForegroundColor Cyan }
     Write-Host ''
     try { $script:statusTop = [Console]::CursorTop } catch { $script:statusTop = $null }
     $script:statusRows = $rows.Count
@@ -102,8 +115,8 @@ function Show-JarvisStatus {
   for ($i = 0; $i -lt $script:statusRows; $i++) {
     $l = if ($i -lt $rows.Count) { [string]$rows[$i] } else { '' }
     if ($l.Length -gt $w) { $l = $l.Substring(0, $w) }
-    $c = if ($i -eq 0 -or $l -eq 'Speech engines:') { 'Cyan' } elseif ($l -match 'STOPPED|NOT ready|not running') { 'Yellow' } else { 'Gray' }
-    Write-Host $l.PadRight($w) -ForegroundColor $c
+    if ($i -eq 0 -or $l -eq 'Speech engines:') { Write-Host $l.PadRight($w) -ForegroundColor Cyan; continue }
+    Write-StatusLine $l.PadRight($w)
   }
   if ($inPlace) { [Console]::SetCursorPosition($backLeft, $back) } else { Write-Host '' }
 }
@@ -125,13 +138,15 @@ function Start-JarvisHelper {
     -RedirectStandardOutput "$log\$($Service.Name).out.log" -RedirectStandardError "$log\$($Service.Name).err.log"
   $null = $Service.Process.Handle   # PowerShell 5 only keeps the exit code when the handle was opened right away (it showed "exit " before)
   $Service.Since = Get-Date
-  Write-Host ("{0,-16} started, PID {1}" -f $Service.Name, $Service.Process.Id)
+  Write-JarvisLog ("services: {0} started, PID {1}" -f $Service.Name, $Service.Process.Id)   # 2026-12-17: not printed, the "Running now" list shows it
 }
 
 Stop-JarvisHelper
 foreach ($s in $services) { Start-JarvisHelper $s }
 if ($WhatIfPreference) { exit 0 }
-Write-Host "All started. Ctrl+C stops them all."
+$statusHeader = "Jarvis services. This list updates itself. Ctrl+C stops them all."
+Write-Host $statusHeader -ForegroundColor Cyan
+$statusNext = Get-Date
 try {
   while ($true) {
     Start-Sleep 5
@@ -142,14 +157,17 @@ try {
       $why = ''
       $errLog = "$log\$($s.Name).err.log"
       if (Test-Path $errLog) { $why = (@(Get-Content $errLog -Tail 40 -ErrorAction SilentlyContinue | Where-Object { $_ -match '\w' -and $_ -notmatch '^\s+(File|\^|~)' }) | Select-Object -Last 1) }
+      # 2026-12-17: shown in the list (its line), not as new lines below it; the full text goes to scripts.log
+      $s.LastError = $why
       if ($s.Fails -ge 3) {
         $s.GaveUp = $true
-        Write-Host "$($s.Name) keeps stopping (exit $($s.Process.ExitCode)), not restarted again. Last error: $why" -ForegroundColor Red
-        Write-Host "  Full log: $errLog" -ForegroundColor Red
+        Write-JarvisLog "services: $($s.Name) keeps stopping (exit $($s.Process.ExitCode)), not restarted again. Last error: $why"
+        $statusNext = Get-Date
         continue
       }
-      Write-Host "$($s.Name) stopped (exit $($s.Process.ExitCode)), restarting$(if ($why) { '. Last error: ' + $why })" -ForegroundColor Yellow
+      Write-JarvisLog "services: $($s.Name) stopped (exit $($s.Process.ExitCode)), restarting. Last error: $why"
       Start-JarvisHelper $s
+      $statusNext = Get-Date
     }
     if ((Get-Date) -ge $statusNext) { $statusNext = (Get-Date).AddSeconds(10); try { Show-JarvisStatus } catch { Write-JarvisLog "status list failed: $($_.Exception.Message)" } }
   }
