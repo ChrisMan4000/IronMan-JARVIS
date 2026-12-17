@@ -40,6 +40,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   live voice. Only the chosen voice is installed (no Kokoro backup next to
   Chatterbox; with the live voice the server has no voice, `tts_backend =
   "none"`). If the live voice fails to install, Kokoro is set up instead.
+- **Installer:** the live voice install writes every line to
+  `logs\live-voice-install.log` and names the step that stopped (it said only
+  "code 1"); calmer uv repair message, no hardlink warning, no npm audit line.
 - **Installer:** "Set up phone access" on the last page (only while it is not
   set up yet).
 - **Live voice:** cloned clip voices speak at temperature 0.7 (was 0.9), so one

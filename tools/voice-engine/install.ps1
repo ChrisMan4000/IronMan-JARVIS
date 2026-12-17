@@ -1,17 +1,29 @@
 # One-time setup of the optional live voice engine (NVIDIA GPU only). Own .venv in this folder, does not touch the Jarvis .venv.
 # Run by the installer when 'Live voice' is ticked; by hand: powershell -ExecutionPolicy Bypass -File tools\voice-engine\install.ps1
-$ErrorActionPreference = 'Stop'
+# 2026-12-17: the installer reported "code 1" with no reason shown, while the same script by hand worked. Now every line goes to
+# %USERPROFILE%\.openjarvis\logs\live-voice-install.log, a stopped step says which one, and 'Continue' (not 'Stop') so a warning
+# that uv or Python writes to stderr cannot end the script; each step checks its exit code instead.
+$ErrorActionPreference = 'Continue'
+$log = Join-Path $env:USERPROFILE '.openjarvis\logs\live-voice-install.log'
+New-Item -ItemType Directory -Force (Split-Path $log -Parent) | Out-Null
+Set-Content -LiteralPath $log ("live voice install " + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) -Encoding UTF8
+function Invoke-Logged([scriptblock]$Cmd) { & $Cmd 2>&1 | ForEach-Object { $l = "$_"; $l; Add-Content -LiteralPath $log $l -Encoding UTF8 } }
+$env:UV_LINK_MODE = 'copy'   # no "Failed to hardlink files" warning when the uv cache is on another drive
 Set-Location $PSScriptRoot
+function Test-Step([string]$What) { if ($LASTEXITCODE -ne 0) { $m = "$What failed (code $LASTEXITCODE). Details: $log. Run this script again."; Write-Host $m -ForegroundColor Yellow; Add-Content -LiteralPath $log $m; exit 1 } }
 $py = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 Write-Host '1/4 Python 3.12 venv' -ForegroundColor Cyan
-uv python install 3.12
-if (-not (Test-Path $py)) { uv venv .venv --python 3.12 }
+Invoke-Logged { uv python install 3.12 }
+if (-not (Test-Path $py)) { Invoke-Logged { uv venv .venv --python 3.12 }; Test-Step 'Creating the Python environment' }
 Write-Host '2/4 torch for NVIDIA GPUs (CUDA 12.8)' -ForegroundColor Cyan
-uv pip install --python $py "torch>=2.7" "torchaudio>=2.7" --index-url https://download.pytorch.org/whl/cu128
+Invoke-Logged { uv pip install --python $py "torch>=2.7" "torchaudio>=2.7" --index-url https://download.pytorch.org/whl/cu128 }
+Test-Step 'Installing torch'
 Write-Host '3/4 Qwen3-TTS, faster-whisper, Silero VAD, audio' -ForegroundColor Cyan
-uv pip install --python $py faster-qwen3-tts "transformers==5.16.1" faster-whisper silero-vad sounddevice soundfile httpx livekit fastapi "uvicorn[standard]" websockets numpy pyttsx3 pytest pytest-asyncio nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+Invoke-Logged { uv pip install --python $py faster-qwen3-tts "transformers==5.16.1" faster-whisper silero-vad sounddevice soundfile httpx livekit fastapi "uvicorn[standard]" websockets numpy pyttsx3 pytest pytest-asyncio nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*" }
+Test-Step 'Installing the voice packages'
 Write-Host '4/4 check' -ForegroundColor Cyan
-& $py -c "import torch, qwen_tts, faster_whisper, silero_vad, sounddevice; print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')"
-if ($LASTEXITCODE -ne 0) { Write-Host 'The check failed: a package above did not install. Run this script again.' -ForegroundColor Yellow; exit 1 }
-& $py -m pytest tests -q
+if (-not (Test-Path $py)) { $m = "No Python environment at $py. Details: $log"; Write-Host $m -ForegroundColor Yellow; Add-Content -LiteralPath $log $m; exit 1 }
+Invoke-Logged { & $py -c "import torch, qwen_tts, faster_whisper, silero_vad, sounddevice; print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')" }
+Test-Step 'The check (a package above did not install)'
+Invoke-Logged { & $py -m pytest tests -q }
 Write-Host 'DONE. Restart Jarvis: the HUD settings now show VOICE > ENGINE > QWEN LIVE. The voice models (about 10 GB) download on first start.' -ForegroundColor Green

@@ -307,6 +307,7 @@ if ($UseCloud) {
 Write-InstallStep 3 "Installing Python and web packages (a few minutes)"
 # a release tag like v1.0-installer breaks the version lookup (hatch-vcs); a fixed build version avoids that for every clone
 $env:SETUPTOOLS_SCM_PRETEND_VERSION = "1.0.0"
+$env:UV_LINK_MODE = 'copy'   # 2026-12-17: the install folder and the uv cache can be on different drives; copy without the "Failed to hardlink" warning
 # uv keeps its own Python copies in %APPDATA%\uv\python and makes SHORT ALIAS FOLDERS
 # (cpython-3.13-windows-x86_64-none) that are directory links to the real versioned folder.
 # On some Windows 11 PCs those links cannot be walked and EVERY uv command dies with
@@ -371,7 +372,7 @@ if (Test-Path $venvPy) {
 }
 $r = Invoke-Uv $SyncArgs
 if ($r.Code -ne 0 -and $r.Text -match 'untrusted mount point|os error 448') {
-  Write-Host "uv cannot read its own Python copy (Windows error 448). Repairing, then trying again..." -ForegroundColor Yellow
+  Write-Host "uv's Python links were unreadable (Windows error 448, a known Windows quirk, nothing is lost). Repairing them, then trying again..." -ForegroundColor Cyan
   Write-JarvisLog 'uv sync hit os error 448 (untrusted mount point): repairing uv python links'
   Remove-BrokenUvPythonLinks
   $r = Invoke-Uv $SyncArgs
@@ -439,7 +440,7 @@ if (-not $npmVer -or $npmVer -lt [version]'11.19.0') {
   if (-not $npmVer -or $npmVer -lt [version]'11.19.0') { npm install -g npm@11; $npmVer = Get-NpmVersion }   # npm 12 needs a newer Node
   Write-JarvisLog "npm version after update: $npmVer"
 }
-Set-Location "$Repo\frontend"; npm install; $npmCode = $LASTEXITCODE; Set-Location $Repo
+Set-Location "$Repo\frontend"; npm install --no-audit --no-fund; $npmCode = $LASTEXITCODE; Set-Location $Repo
 if ($npmCode -ne 0) { Exit-Install "npm install failed (code $npmCode): the HUD web packages are missing." }
 New-JarvisShortcuts   # as early as possible: Jarvis can be started now, even while the language model still downloads
 
