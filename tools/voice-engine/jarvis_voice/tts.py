@@ -108,6 +108,9 @@ class FastTTS:
         self.chunk = int(cfg.get("chunk_size", 8))
         self.style = ""            # e.g. "Speak in a very dramatic, theatrical way."
         self.temperature = 0.9
+        # clones of your clips: 0.7 keeps one voice from sentence to sentence (measured 2026-12-17 on 18 sentences:
+        # pitch spread between sentences 46 Hz at 0.9, 25 Hz at 0.7 with a clean single-take clip)
+        self.clone_temperature = 0.7
         self.voice = None
         self.set_voice(cfg.get("start_voice", "jarvis"))
         for _ in self.stream("Ready.", "en"):
@@ -172,7 +175,7 @@ class FastTTS:
                 ref, rt = self.refs[self._key(self.voice)]
                 gen = self._model("base").generate_voice_clone_streaming(
                     text=text, language=language, ref_audio=ref, ref_text=rt, xvec_only=not rt,
-                    chunk_size=self.chunk, append_silence=False, temperature=self.temperature)
+                    chunk_size=self.chunk, append_silence=False, temperature=self.clone_temperature)
             try:
                 for audio, sr, _ in gen:
                     yield np.asarray(audio, dtype=np.float32).reshape(-1), sr

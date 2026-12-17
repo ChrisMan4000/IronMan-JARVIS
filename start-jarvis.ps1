@@ -26,6 +26,7 @@ function Wait-For($url, $name, $timeoutSec = 180) {
 function Exit-WithMessage([string]$Text) {
   # a step failed: show why and keep the window open, exit code 1
   Write-Host $Text -ForegroundColor Red
+  Write-JarvisLog "start stopped: $Text"   # so a failed start can be read in logs\scripts.log afterwards
   Read-Host "Press Enter to close" | Out-Null
   exit 1
 }
@@ -48,6 +49,35 @@ function Get-SavedContext([string]$Id) {
   }
   return $c
 }
+
+Write-JarvisLog 'start: Jarvis start began'
+# --- Step A (2026-12-17): the Services tab (HUD web server 5173 ...) and the browser come FIRST, before LM Studio and the model.
+# On a slow PC (processor only) LM Studio and the model load took so long that the HUD never opened. The HUD's own boot screen waits for the server.
+$env:OPENJARVIS_NO_UPDATE_CHECK = '1'   # no "new version available" banner in the server window: Jarvis is updated through the installer, not pip
+$env:PYTHONWARNINGS = 'ignore'; $env:HF_HUB_VERBOSITY = 'error'   # keeps harmless library warnings out of the terminal windows (inherited by the tabs; no semicolons in the wt command, wt would split it)
+# optional fan monitor: only runs if tools\setup-fan-monitor.ps1 was used (starts LibreHardwareMonitor hidden, stays up until Stop Jarvis is used)
+Stop-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; Start-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue   # stop first: an old watcher would ignore the start
+# one tab "Jarvis Services" runs the helper (8765), the HUD web server (5173), the wake word (8766, if set up) and the backup watcher (if present); see tools\services.ps1
+Start-Process wt -WindowStyle Minimized -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Services`" --suppressApplicationTitle powershell -NoProfile -NoExit -ExecutionPolicy Bypass -File `"$root\tools\services.ps1`""
+# wait for the HUD web server (started by the Services tab) and open the browser RIGHT AWAY.
+# The browser used to come after the server wait, so on a slow first start (speech models are downloaded)
+# it could be 15 minutes late or never show. The HUD's own boot screen waits for the server.
+if (-not (Wait-For "http://localhost:5173/" "Frontend" 300)) { Exit-WithMessage "The HUD web server did not start. Look at %USERPROFILE%\.openjarvis\logs\vite-5173.err.log." }
+# both pages in ONE browser start: two quick "open this address" calls lose the second page while the browser is still starting
+$pages = "http://localhost:5173/", "http://localhost:5173/hud.html"
+$browser = $null
+try {
+  $progId = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice' -ErrorAction Stop).ProgId
+  $open = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\$progId\shell\open\command" -ErrorAction Stop).'(default)'
+  if ($open -match '^"([^"]+\.exe)"' -or $open -match '^(\S+\.exe)') { $browser = $Matches[1] }
+} catch { Write-JarvisLog "default browser not found, the pages are opened one by one: $($_.Exception.Message)" }
+$opened = $false
+if ($browser -and (Test-Path $browser)) { try { Start-Process $browser -ArgumentList $pages; $opened = $true } catch { Write-JarvisLog "browser start failed ($browser): $($_.Exception.Message)" } }
+if (-not $opened) { try { Start-Process $pages[0]; Start-Sleep -Seconds 5; Start-Process $pages[1]; $opened = $true } catch { Write-JarvisLog "default browser start failed: $($_.Exception.Message)"; Write-Host "Could not open the browser. Open http://localhost:5173/hud.html yourself." -ForegroundColor Yellow } }
+# always noted, so a missing browser can be looked up in logs\scripts.log afterwards
+Write-JarvisLog "browser: path=$(if ($browser) { $browser } else { '(registry gave none)' }) opened=$opened"
+if (-not $opened) { Write-Host "Could not open the browser. Open http://localhost:5173/hud.html yourself." -ForegroundColor Yellow }
+
 
 $lms = Get-LmsCommand
 # PCs without an NVIDIA card (processor only): one slot, so the long Jarvis prompt stays cached between questions (with 4 slots it was read again from scratch every time, minutes per answer on a Surface)
@@ -141,34 +171,9 @@ Start-Job -ScriptBlock {
 } | Out-Null
 }   # end of the LM Studio part (skipped when the AI runs at a provider)
 
-# --- Step 3: start the helper programs and the Jarvis server, each in its own terminal tab
-$env:OPENJARVIS_NO_UPDATE_CHECK = '1'   # no "new version available" banner in the server window: Jarvis is updated through the installer, not pip
-$env:PYTHONWARNINGS = 'ignore'; $env:HF_HUB_VERBOSITY = 'error'   # keeps harmless library warnings out of the terminal windows (inherited by the tabs; no semicolons in the wt command, wt would split it)
-# optional fan monitor: only runs if tools\setup-fan-monitor.ps1 was used (starts LibreHardwareMonitor hidden, stays up until Stop Jarvis is used)
-Stop-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; Start-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue   # stop first: an old watcher would ignore the start
-# one tab "Jarvis Services" runs the helper (8765), the HUD web server (5173), the wake word (8766, if set up) and the backup watcher (if present); see tools\services.ps1
-Start-Process wt -WindowStyle Minimized -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Services`" --suppressApplicationTitle powershell -NoProfile -NoExit -ExecutionPolicy Bypass -File `"$root\tools\services.ps1`""
-Start-Sleep -Seconds 2
+# --- Step 3: the Jarvis server in its own terminal tab (the Services tab and the browser started at the beginning, Step A)
+Write-JarvisLog "start: server tab, model $model"
 Start-Process wt -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Server $JarvisServerPort`" --suppressApplicationTitle powershell -NoProfile -NoExit -ExecutionPolicy Bypass -File `"$root\tools\serve-tab.ps1`" -Model $model -Engine $JarvisEngine -Port $JarvisServerPort"
-# --- Step 4: wait for the HUD web server (started by the Services tab) and open the browser RIGHT AWAY.
-# The browser used to come after the server wait, so on a slow first start (speech models are downloaded)
-# it could be 15 minutes late or never show. The HUD's own boot screen waits for the server.
-if (-not (Wait-For "http://localhost:5173/" "Frontend" 300)) { Exit-WithMessage "The HUD web server did not start. Look at %USERPROFILE%\.openjarvis\logs\vite-5173.err.log." }
-# both pages in ONE browser start: two quick "open this address" calls lose the second page while the browser is still starting
-$pages = "http://localhost:5173/", "http://localhost:5173/hud.html"
-$browser = $null
-try {
-  $progId = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice' -ErrorAction Stop).ProgId
-  $open = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\$progId\shell\open\command" -ErrorAction Stop).'(default)'
-  if ($open -match '^"([^"]+\.exe)"' -or $open -match '^(\S+\.exe)') { $browser = $Matches[1] }
-} catch { Write-JarvisLog "default browser not found, the pages are opened one by one: $($_.Exception.Message)" }
-$opened = $false
-if ($browser -and (Test-Path $browser)) { try { Start-Process $browser -ArgumentList $pages; $opened = $true } catch { Write-JarvisLog "browser start failed ($browser): $($_.Exception.Message)" } }
-if (-not $opened) { try { Start-Process $pages[0]; Start-Sleep -Seconds 5; Start-Process $pages[1]; $opened = $true } catch { Write-JarvisLog "default browser start failed: $($_.Exception.Message)"; Write-Host "Could not open the browser. Open http://localhost:5173/hud.html yourself." -ForegroundColor Yellow } }
-# always noted, so a missing browser can be looked up in logs\scripts.log afterwards
-Write-JarvisLog "browser: path=$(if ($browser) { $browser } else { '(registry gave none)' }) opened=$opened"
-if (-not $opened) { Write-Host "Could not open the browser. Open http://localhost:5173/hud.html yourself." -ForegroundColor Yellow }
-
 # --- Step 4a (2026-12-07): the speech model is missing = the server tab is downloading it with a progress bar. Bring that tab to the front
 # (the browser just took the focus), so nobody thinks the server froze. Costs nothing when the model is already there.
 try {

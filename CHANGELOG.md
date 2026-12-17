@@ -27,6 +27,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Services tab:** lists the speech engines once they are up, starts without
   the PowerShell profile, and stops restarting a program that keeps failing
   (with its last error line).
+- **Start:** the HUD opens in the default browser at the very beginning, before
+  LM Studio and the model (on a slow PC the model load took so long that the
+  HUD never opened). Every start step and a stopped start are noted in
+  `logs\scripts.log`.
+- **Installer:** "Set up phone access" on the last page (only while it is not
+  set up yet).
+- **Live voice:** cloned clip voices speak at temperature 0.7 (was 0.9), so one
+  sentence sounds like the next (pitch spread between sentences about halved).
+  A clip with one clean take works best.
 
 ### IronMan J.A.R.V.I.S. HUD v1.58 - v1.61 (2026-12-14)
 

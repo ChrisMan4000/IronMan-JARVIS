@@ -42,6 +42,8 @@ Source: "..\tools\voice-rec.ps1"; Flags: dontcopy
 Source: "..\tools\model-search.ps1"; Flags: dontcopy
 
 [Run]
+; 2026-12-17: phone access checkbox on the last page (before "Start Jarvis now", it waits, so Jarvis starts with the gateway). Only while it is not set up yet.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\tools\phone-access.ps1"""; WorkingDir: "{app}"; Description: "Set up phone access (password, certificate, firewall)"; Flags: postinstall waituntilterminated skipifsilent; Check: SetupWorked and PhoneNotReady
 ; 2026-12-07: "Start Jarvis now" checkbox on the last page (it was missing). It runs the desktop icon the setup script made.
 Filename: "{userdesktop}\Jarvis.lnk"; Description: "Start Jarvis now"; Flags: postinstall shellexec nowait skipifsilent; Check: SetupWorked
 
@@ -1343,6 +1345,14 @@ begin
     WizardForm.StatusLabel.Caption := 'Stopping the setup script...';
     WizardForm.CancelButton.Enabled := False;
   end;
+end;
+
+{ phone access already set up = password file and certificate exist in .openjarvis\gateway }
+function PhoneNotReady: Boolean;
+var G: String;
+begin
+  G := ExpandConstant('{%USERPROFILE}\.openjarvis\gateway\');
+  Result := not (FileExists(G + 'auth.json') and FileExists(G + 'cert.pem'));
 end;
 
 function SetupWorked: Boolean;
