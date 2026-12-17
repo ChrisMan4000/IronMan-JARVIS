@@ -33,8 +33,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `logs\scripts.log`.
 - **Services tab:** a "Running now" list of everything Jarvis runs (server,
   LM Studio and its model, each helper program, the speech engines and whether
-  their models are loaded, and which voice the HUD uses). It shows when all is
-  up and again whenever something changes. The live voice service is called
+  their models are loaded, and which voice the HUD uses). It is drawn at once
+  and redrawn in place when something changes (no other lines; restarts and
+  errors show on the program's own line); running, ready and loaded are green. The live voice service is called
   `qwen-voice-8767` (log files `qwen-voice-8767.*.log`).
 - **Installer:** the voice page is one choice: Kokoro, Chatterbox OR the Qwen
   live voice. Only the chosen voice is installed (no Kokoro backup next to

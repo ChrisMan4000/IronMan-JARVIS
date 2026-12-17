@@ -17,7 +17,7 @@ The HUD is one full-screen web page (`hud.html`, vanilla JavaScript drawing on a
 | Which engine is used | `~/.openjarvis/jarvis-engine.txt` holds `lmstudio` or `cloud`, `jarvis-model.txt` the model name; `config.toml` has the matching `[engine] default` | read by `start-jarvis.ps1` |
 | Helper (live numbers) | Python: CPU, network, GPU (nvidia-smi), fans, connections + location, CO2, loaded model, tool lights, benchmark | `tools/hwstats.py`, `tools/helper_*.py` |
 | Wake word | Python service in its own virtual environment (only if set up) | `tools/npu/wake_service.py` |
-| Voice | faster-whisper (listening); Kokoro or Chatterbox (speaking), chosen by the installer | `src/openjarvis/speech/`, `tools/voice-setup.ps1` |
+| Voice | faster-whisper (listening); ONE voice chosen by the installer: Kokoro or Chatterbox (server, `[speech] tts_backend`) or the Qwen live voice (`tools/voice-engine`, then `tts_backend = "none"`) | `src/openjarvis/speech/`, `tools/voice-setup.ps1`, `tools/voice-engine/` |
 | LAN gateway (optional) | Python HTTPS + password proxy for phone / second PC | `tools/gateway.py` |
 | Performance core (optional) | Rust workspace | `rust/` |
 | Automation | PowerShell: start, stop, install, uninstall, services | `start-jarvis.ps1`, `tools/services.ps1`, `tools/stop-jarvis.ps1`, `install-jarvis.ps1` |
@@ -31,9 +31,10 @@ The HUD is one full-screen web page (`hud.html`, vanilla JavaScript drawing on a
 | 5173 | HUD web server (Vite) | `tools/services.ps1` |
 | 8765 | helper (live numbers) | `tools/services.ps1` |
 | 8766 | wake-word service | `tools/services.ps1` (only if set up) |
+| 8767 | Qwen live voice (`qwen-voice-8767`) | `tools/services.ps1` (only if installed) |
 | 8443 | LAN gateway (HTTPS + password, 0.0.0.0) | only after `tools/setup-remote-access.ps1` |
 
-Start order: LM Studio → model → backup watcher, helper, wake word, server → HUD → browser. On the API-key path the first two steps are skipped and the server is started with `--engine cloud`. The **Jarvis** desktop icon starts everything, **Stop Jarvis** (`tools/stop-jarvis.ps1`) stops it all.
+Start order: Services tab (backup watcher, helper, HUD web server, wake word, live voice, gateway) → browser with the HUD → LM Studio → model → server. The browser comes first so the HUD opens even when the model load is slow; each step is noted in `logs\scripts.log`. The Services tab shows one self-updating "Running now" list (no other lines); `/v1/speech/health` tells it whether the speech models are loaded. Warm-up after start: the language model always; the server voice and its Whisper only without the live voice (the live voice warms itself). On the API-key path the first two steps are skipped and the server is started with `--engine cloud`. The **Jarvis** desktop icon starts everything, **Stop Jarvis** (`tools/stop-jarvis.ps1`) stops it all.
 
 ## 4. The HUD page
 * `hud.html` draws every panel on one canvas each frame (`box()`, `tx()` helpers, one unit `u` scales everything to the screen, 5120×1440 down to phones).
@@ -45,7 +46,7 @@ Start order: LM Studio → model → backup watcher, helper, wake word, server �
 * Data in: helper `GET http://127.0.0.1:8765/` (every ~0.8 s), server `/v1` (chat, streaming), weather (Open-Meteo), CO2 (NOAA).
 
 ## 5. Question flow
-Voice (wake word or F6) → faster-whisper → text → HUD → Jarvis server `/v1` → agent (memory, optional tools: web search via Firecrawl, news, documents via Big RAG, Hue, Tado, Sonos, Oxxify) → LM Studio model **or the AI provider (engine `cloud`)** → streamed answer → HUD (confidence, sources as links, tool lights) → Kokoro/Chatterbox voice.
+Voice (wake word or F6) → faster-whisper → text → HUD → Jarvis server `/v1` → agent (memory, optional tools: web search via Firecrawl, news, documents via Big RAG, Hue, Tado, Sonos, Oxxify) → LM Studio model **or the AI provider (engine `cloud`)** → streamed answer → HUD (confidence, sources as links, tool lights) → the chosen voice (Kokoro, Chatterbox or the Qwen live voice).
 
 ## 6. Security and privacy
 * All Jarvis ports listen on `127.0.0.1` only; the optional gateway (8443) adds HTTPS and a password and is the trust boundary for the LAN.
@@ -59,7 +60,7 @@ Voice (wake word or F6) → faster-whisper → text → HUD → Jarvis server `/
 |---|---|---|
 | v1.00 | 2026-11-06 | first numbered release of the HUD: version shown in tab and CORE STATUS; this document |
 | v1.43 | 2026-11-06 | the number after the dot now counts the iterations (git commits that changed the HUD files; 42 before this one); the private home world page has its own number |
-| v1.62 | 2026-12-17 | Chatterbox voice starts with a 1 s cushion (it ran at about real time and cut in and out while the GPU was busy); live voice: styles work on designed voices (spoken by the VoiceDesign model), stronger style words; installer reruns keep installed parts; Services tab lists the speech engines |
+| v1.62 | 2026-12-17 | Chatterbox voice starts with a 1 s cushion (it ran at about real time and cut in and out while the GPU was busy); live voice: styles work on designed voices (spoken by the VoiceDesign model), stronger style words, clone voices at temperature 0.7; installer: one voice only (Kokoro, Chatterbox or Qwen live), reruns keep installed parts, phone access on the last page; HUD opens before the model loads; Services tab: one self-updating list of everything that runs |
 | v1.61 | 2026-12-14 | phone: microphone question right at the start; the gateway can show local dashboards listed in `gateway/apps.json` (`{"name": port}`) under `/<name>/`, behind the same login. Memory and warm-up use the model that is loaded, so a model switch no longer brings the old one back. Live voice collects 1.2 s of audio first, so a busy GPU is not heard as holes. Weather shows snow instead of rain when it snows |
 | v1.60 | 2026-12-14 | phone: talk over Jarvis (own microphone and echo check per phone, one WebSocket `/voice/phone`); token counter and trash button above the chat box, smaller model picker |
 | v1.59 | 2026-12-14 | phone: live voice through the gateway, the old voice speaks if the engine is off |
