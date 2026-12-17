@@ -147,9 +147,9 @@ $env:PYTHONWARNINGS = 'ignore'; $env:HF_HUB_VERBOSITY = 'error'   # keeps harmle
 # optional fan monitor: only runs if tools\setup-fan-monitor.ps1 was used (starts LibreHardwareMonitor hidden, stays up until Stop Jarvis is used)
 Stop-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; Start-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue   # stop first: an old watcher would ignore the start
 # one tab "Jarvis Services" runs the helper (8765), the HUD web server (5173), the wake word (8766, if set up) and the backup watcher (if present); see tools\services.ps1
-Start-Process wt -WindowStyle Minimized -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Services`" --suppressApplicationTitle powershell -NoExit -ExecutionPolicy Bypass -File `"$root\tools\services.ps1`""
+Start-Process wt -WindowStyle Minimized -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Services`" --suppressApplicationTitle powershell -NoProfile -NoExit -ExecutionPolicy Bypass -File `"$root\tools\services.ps1`""
 Start-Sleep -Seconds 2
-Start-Process wt -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Server $JarvisServerPort`" --suppressApplicationTitle powershell -NoExit -ExecutionPolicy Bypass -File `"$root\tools\serve-tab.ps1`" -Model $model -Engine $JarvisEngine -Port $JarvisServerPort"
+Start-Process wt -ArgumentList "-w jarvis new-tab -d `"$root`" --title `"Jarvis Server $JarvisServerPort`" --suppressApplicationTitle powershell -NoProfile -NoExit -ExecutionPolicy Bypass -File `"$root\tools\serve-tab.ps1`" -Model $model -Engine $JarvisEngine -Port $JarvisServerPort"
 # --- Step 4: wait for the HUD web server (started by the Services tab) and open the browser RIGHT AWAY.
 # The browser used to come after the server wait, so on a slow first start (speech models are downloaded)
 # it could be 15 minutes late or never show. The HUD's own boot screen waits for the server.

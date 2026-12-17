@@ -123,26 +123,30 @@ class FastTTS:
         return self.models[which]
 
     def _key(self, name):
-        """Design voices get one cached clip per style (the style is baked into the voice)."""
-        v = self.voices[name]
-        if v["kind"] == "design" and self.style:
-            import hashlib
-            return name + "_" + hashlib.md5(self.style.encode()).hexdigest()[:6]
         return name
+
+    def _styled_design(self, v):
+        """A designed voice with a style speaks straight from the VoiceDesign model (description + style).
+        2026-12-17: the old way baked the style into the cached clip and cloned that clip with the Base model;
+        measured on the RTX 5090, the clone lost the style (same length for 'very fast' and 'very slowly')."""
+        return v["kind"] == "design" and bool(self.style)
 
     def set_voice(self, name):
         v = self.voices[name]
         key = self._key(name)
         with self.lock:
+            if self._styled_design(v):
+                self._model("design")
+                self.voice = name
+                return
             if v["kind"] in ("design", "clone") and key not in self.refs:
                 ref = Path(v["ref_audio"]) if v["kind"] == "clone" else ROOT / "voices" / f"_{key}_design.wav"
                 if not ref.is_absolute():
                     ref = ROOT / ref
                 if v["kind"] == "design" and not ref.exists():
                     import soundfile as sf
-                    ins = v["instruct"] + (" " + self.style if self.style else "")
                     wavs, sr = self._model("design").generate_voice_design(
-                        text=v["ref_text"], instruct=ins, language="English")
+                        text=v["ref_text"], instruct=v["instruct"], language="English")
                     ref.parent.mkdir(exist_ok=True)
                     sf.write(str(ref), np.asarray(wavs[0]).reshape(-1), sr)
                 if not ref.exists():
@@ -155,7 +159,11 @@ class FastTTS:
         v = self.voices[self.voice]
         language = LANG.get(lang, "English")
         with self.lock:
-            if v["kind"] == "custom":
+            if self._styled_design(v):
+                gen = self._model("design").generate_voice_design_streaming(
+                    text=text, instruct=v["instruct"] + " " + self.style, language=language,
+                    chunk_size=self.chunk, temperature=self.temperature)
+            elif v["kind"] == "custom":
                 ins = " ".join(x for x in (v.get("instruct"), self.style) if x) or None
                 gen = self._model("custom").generate_custom_voice_streaming(
                     text=text, speaker=v["speaker"], language=language, instruct=ins,

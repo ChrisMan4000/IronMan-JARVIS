@@ -352,6 +352,23 @@ function Get-WorkingUvPython {
   return ''
 }
 $SyncArgs = @('sync', '--extra', 'server', '--extra', 'speech', '--extra', 'scheduler', '--extra', 'gpu-metrics', '--extra', 'voice')
+# 2026-12-17: a rerun keeps what is already installed. A plain 'uv sync' removed every hand-added package (Chatterbox, the NVIDIA
+# libraries, the CUDA build of torch) and the voice step then downloaded several GB again. --inexact keeps extra packages;
+# a CUDA build of torch (version ends in +cu...) is left alone, else the lockfile's processor-only torch would replace it.
+$venvPy = Join-Path $Repo '.venv\Scripts\python.exe'
+if (Test-Path $venvPy) {
+  $SyncArgs += '--inexact'
+  $torchVer = ''
+  try { $torchVer = ("$(& $venvPy -c "import importlib.metadata as m; print(m.version('torch'))" 2>$null)").Trim() } catch { $torchVer = '' }
+  if ($torchVer -match '\+cu') {
+    $SyncArgs += @('--no-install-package', 'torch', '--no-install-package', 'torchaudio')
+    Write-Host "  Keeping the installed graphics card build of torch ($torchVer)." -ForegroundColor Green
+  }
+  # Chatterbox pins transformers/tokenizers; with it installed they stay as they are (the server runs with them too)
+  $cbVer = ''
+  try { $cbVer = ("$(& $venvPy -c "import importlib.metadata as m; print(m.version('chatterbox-tts'))" 2>$null)").Trim() } catch { $cbVer = '' }
+  if ($cbVer) { $SyncArgs += @('--no-install-package', 'transformers', '--no-install-package', 'tokenizers') }
+}
 $r = Invoke-Uv $SyncArgs
 if ($r.Code -ne 0 -and $r.Text -match 'untrusted mount point|os error 448') {
   Write-Host "uv cannot read its own Python copy (Windows error 448). Repairing, then trying again..." -ForegroundColor Yellow
@@ -554,7 +571,15 @@ if (-not $lmsCmd) {
     Write-Host "  Loading $chosen (context 8192)..." -ForegroundColor Cyan
     Write-WizardLine $StatusFile "STEP 6|Loading $chosen into memory (this can take a few minutes, please wait)"
     $parArg = @(); if (-not (Find-NvidiaSmi)) { $parArg = @('--parallel', '1') }   # processor only: one slot keeps the prompt cached
-    & $lmsCmd load $chosen -c 8192 -y @parArg
+    # Only ONE language model in memory: a rerun of the setup does not load the chosen model a second time,
+    # and another model loaded earlier (e.g. by the HUD model switch) is unloaded first.
+    $loadedNow = @()
+    try { $loadedNow = @((Invoke-RestMethod "http://localhost:$JarvisLmStudioPort/api/v0/models" -TimeoutSec 5).data | Where-Object { $_.state -eq 'loaded' -and ($_.type -eq 'llm' -or $_.type -eq 'vlm') } | ForEach-Object { [string]$_.id }) } catch { $loadedNow = @() }
+    if (($loadedNow.Count -eq 1) -and ($loadedNow[0] -eq $chosen)) { Write-Host "  $chosen is already loaded, skipped." -ForegroundColor Green }
+    else {
+      if ($loadedNow.Count -gt 0) { Write-Host "  Unloading the other model(s): $($loadedNow -join ', ')" -ForegroundColor Cyan; & $lmsCmd unload --all 2>&1 | Out-Null }
+      & $lmsCmd load $chosen -c 8192 -y @parArg
+    }
     # remember the choice: start-jarvis.ps1 loads this model when none is loaded
     [System.IO.File]::WriteAllText((Join-Path $Cfg 'jarvis-model.txt'), $chosen, $Utf8)
     Write-Host "  Model saved: $chosen" -ForegroundColor Green
@@ -571,11 +596,16 @@ if ($ragAsked -and -not $lmsCmd) {
   Write-Host "  LM Studio command 'lms' not found. Document search builds its index with the LM Studio plugin Big RAG, so LM Studio is needed for this part even when the AI runs at a provider (your questions are still answered by the provider). Run lms bootstrap, open a NEW PowerShell and run this script again." -ForegroundColor Yellow
 } elseif ($ragAsked) {
   # embedding model: needed by the plugin and by the oracle_search tool (small download)
-  Write-Host "  Downloading the embedding model (nomic-embed-text, small)..." -ForegroundColor Cyan
-  $embOk = $false
-  foreach ($eid in 'nomic-ai/nomic-embed-text-v1.5', 'nomic-embed-text-v1.5', 'nomic-ai/nomic-embed-text-v1.5-GGUF') {
-    & $lmsCmd get $eid -y 2>&1 | ForEach-Object { Write-Host "    $_" }
-    if (@(Get-LlmModel $lmsCmd '' | Where-Object { "$($_.modelKey)" -match 'nomic-embed' }).Count -gt 0) { $embOk = $true; break }
+  # already in LM Studio (its key is text-embedding-nomic-embed-text-v1.5): no download, no error lines
+  $embOk = (@(Get-LlmModel $lmsCmd '' | Where-Object { "$($_.modelKey)" -match 'nomic-embed' }).Count -gt 0)
+  if ($embOk) { Write-Host "  Embedding model (nomic-embed-text) already in LM Studio, skipped." -ForegroundColor Green }
+  else { Write-Host "  Downloading the embedding model (nomic-embed-text, small)..." -ForegroundColor Cyan }
+  # 'nomic-ai/nomic-embed-text-v1.5' is not an LM Studio Hub name (error "artifact does not exist"): the GGUF repo is tried first.
+  # The spinner lines of lms are dropped, only the result lines are shown.
+  foreach ($eid in 'nomic-ai/nomic-embed-text-v1.5-GGUF', 'nomic-embed-text-v1.5') {
+    if ($embOk) { break }
+    & $lmsCmd get $eid --gguf -y 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -match '\w' -and $_ -notmatch 'Resolving|Pending|\[\?25' } | Select-Object -Last 3 | ForEach-Object { Write-Host "    $_" }
+    $embOk = (@(Get-LlmModel $lmsCmd '' | Where-Object { "$($_.modelKey)" -match 'nomic-embed' }).Count -gt 0)
   }
   if (-not $embOk) { Write-Host "  Embedding model not found after download. Get it later in LM Studio: search for nomic-embed-text-v1.5" -ForegroundColor Yellow }
   # plugin: first try the command line, then the lmstudio:// link
@@ -786,6 +816,18 @@ elseif ($useLive -and -not (Find-NvidiaSmi)) {
     Write-Host "  Live voice did not install completely (code $liveRc). Jarvis works without it; to retry run: powershell -ExecutionPolicy Bypass -File tools\voice-engine\install.ps1" -ForegroundColor Yellow
     Write-JarvisLog "live voice install failed with code $liveRc"
   }
+}
+# the HUD speaks with the voice chosen in the wizard: QWEN LIVE only when the live voice was ticked, else the voice of step 8
+# (the HUD's own default is QWEN LIVE whenever the engine answers, which also loaded the Qwen voice next to the chosen one)
+if ($FromWizard -and (Test-Path $livePy)) {
+  try {
+    $hsFile = Join-Path $Cfg 'hud-settings.json'; $hsObj = [ordered]@{}
+    if (Test-Path $hsFile) { $j = [System.IO.File]::ReadAllText($hsFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json; foreach ($p in $j.PSObject.Properties) { $hsObj[$p.Name] = $p.Value } }
+    $hsObj['qv'] = [bool]$useLive
+    [System.IO.File]::WriteAllText($hsFile, ($hsObj | ConvertTo-Json -Compress), $Utf8)
+    if ($useLive) { Write-Host "  HUD voice engine: QWEN LIVE (switch in the HUD settings, VOICE > ENGINE)." -ForegroundColor Green }
+    else { Write-Host "  HUD voice engine: CHATTERBOX / KOKORO as chosen (QWEN LIVE stays available in the HUD settings)." -ForegroundColor Green }
+  } catch { Write-JarvisLog "hud-settings.json not updated: $($_.Exception.Message)" }
 }
 # ---------- final checks ----------
 Write-Host ""; Write-Host "Checks:" -ForegroundColor Cyan

@@ -6,7 +6,7 @@
 ; Works with Inno Setup 6 (no callbacks used). Colors in the code are BGR: $FFD319 = HUD cyan #19d3ff, $3D9AFF = HUD orange #ff9a3d.
 [Setup]
 AppName=IronMan J.A.R.V.I.S.
-AppVersion=1.61
+AppVersion=1.62
 AppPublisher=ChrisMan4000
 AppPublisherURL=https://github.com/ChrisMan4000/IronMan-JARVIS
 ; Windows Settings > Apps searches the plain text of this name. "J.A.R.V.I.S." with dots does NOT
@@ -129,6 +129,8 @@ var
   ModelsDetected: Boolean;
   StatusPath: String;
   SetupCode: Integer;
+CancelSetup: Boolean;   { Cancel was pressed while the setup script ran }
+InSetupScript: Boolean;
 
 { ---------- small helpers ---------- }
 
@@ -628,7 +630,7 @@ begin
   { voice for the answers (Kokoro or Chatterbox) }
   TtsPage := NewPage(VoicePage.ID, 'Voice', 'How Jarvis sounds when it answers.');
   Y := 0;
-  AddText(TtsPage, Y, 'Kokoro is small and works on every PC. Chatterbox sounds more natural and can copy a voice from a short clip, but it needs an NVIDIA graphics card and a long download. It comes with 5 extra voices; switch voice and model later in the HUD settings (gear, top left). The best choice for your PC is marked.', CText, False);
+  AddText(TtsPage, Y, 'Kokoro is small and runs on every PC. Chatterbox sounds more natural and can copy a voice from a clip, but needs an NVIDIA graphics card and a long download. Change voice and model later in the HUD settings (gear). The best choice for your PC is marked.', CText, False);
   AddLink(TtsPage, Y, 'Kokoro', 'https://huggingface.co/hexgrad/Kokoro-82M');
   AddLink(TtsPage, Y, 'Chatterbox', 'https://github.com/resemble-ai/chatterbox');
   VoiceRbKokoro := AddRadio(TtsPage, Y, K1Text);
@@ -642,7 +644,7 @@ begin
   CbCombo.Items.Add(CbText1); CbCombo.Items.Add(CbText2); CbCombo.Items.Add(CbText3);
   CbCombo.ItemIndex := 0;
   Y := Y + CbCombo.Height + ScaleY(8);
-  ClipHint := AddText(TtsPage, Y, 'Optional, Chatterbox only: full path of a clear .wav, .mp3 or .flac clip (10-20 seconds, one speaker) of YOUR OWN voice, or a voice you have permission to copy. Empty = the built-in voice.', CText, False);
+  ClipHint := AddText(TtsPage, Y, 'Optional, Chatterbox only: a clear 10-20 s .wav, .mp3 or .flac clip of ONE speaker (your own voice, or one you may copy). Empty = built-in voice.', CText, False);
   Y := Y - ClipHint.Height - ScaleY(6);   { redo the layout: indented like the Chatterbox text, italic }
   ClipHint.Left := ScaleX(22); ClipHint.Width := TtsPage.SurfaceWidth - ScaleX(22);
   ClipHint.Font.Style := [fsItalic];
@@ -662,7 +664,7 @@ begin
   ClipEdit.Width := ClipBtn.Left - ClipEdit.Left - ScaleX(8);
   Y := Y + ScaleY(30);
   { optional live voice engine (tools\voice-engine): only shown when an NVIDIA card was found, default off }
-  LiveVoiceCheck := AddCheck(TtsPage, Y, 'Live voice (NVIDIA graphics card): streaming voice you can talk over, about 16 GB download. Switch to it in the HUD settings.');
+  LiveVoiceCheck := AddCheck(TtsPage, Y, 'Also install the live voice (Qwen, NVIDIA only, about 16 GB): talk over Jarvis');
   LiveVoiceLbl := TtsPage.Surface.Controls[TtsPage.Surface.ControlCount - 1];
   LiveVoiceCheck.Visible := False; LiveVoiceLbl.Visible := False;
 
@@ -1305,10 +1307,13 @@ begin
     { poll the status file until the EXIT line appears (at most 3 hours) }
     Ticks := 0;
     Code := ReadStatus;
+    InSetupScript := True;
+    WizardForm.CancelButton.Enabled := True;   { Inno greys Cancel out after the files are copied: the script can still be stopped }
     while Code = -999 do
     begin
       Sleep(400);
       PumpMessages;
+      if CancelSetup then Code := -3;
       Code := ReadStatus;
       Ticks := Ticks + 1;
       if Ticks > 27000 then Code := -2;
@@ -1317,6 +1322,7 @@ begin
     if LoadStringsFromFile(StatusPath + '.pid', Lines) and (GetArrayLength(Lines) > 0) then
       Exec('taskkill.exe', '/PID ' + Trim(Lines[0]) + ' /T /F', '', SW_HIDE, ewWaitUntilTerminated, Rc);
     { exit code 10 = programs were just installed; start the script again in a fresh process so it finds them }
+    InSetupScript := False;
     if Code <> 10 then Break;
     WizardForm.StatusLabel.Caption := 'Programs installed. Continuing in a fresh process...';
   end;
@@ -1325,6 +1331,20 @@ begin
 end;
 
 { the "Start Jarvis now" checkbox only shows when the setup script finished well and the desktop icon exists }
+{ Cancel while the setup script runs: ask, then stop the script (its process tree is ended in RunSetup) }
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  if not InSetupScript then Exit;
+  Confirm := False;
+  Cancel := False;
+  if MsgBox('Stop the setup now? Parts that are already done stay. Run the installer again later to finish.', mbConfirmation, MB_YESNO) = IDYES then
+  begin
+    CancelSetup := True;
+    WizardForm.StatusLabel.Caption := 'Stopping the setup script...';
+    WizardForm.CancelButton.Enabled := False;
+  end;
+end;
+
 function SetupWorked: Boolean;
 begin
   Result := (SetupCode = 0) and FileExists(ExpandConstant('{userdesktop}\Jarvis.lnk'));
@@ -1381,16 +1401,22 @@ begin
     S := '';
     if SetupCode <> 0 then
       S := 'The setup script ended with code ' + IntToStr(SetupCode) + '. Details: ' + ExpandConstant('{%USERPROFILE}\.openjarvis\install-log.txt') + #13#10#13#10;
+    if SetupCode = -3 then
+      S := 'The setup was stopped. Run this installer again to finish it (finished parts are skipped).' + #13#10#13#10;
     S := S + 'Still to do:' + #13#10 +
-      '1. Double-click the Jarvis icon on your desktop. Allow the microphone in your browser and remember the decision.' + #13#10 +
-      '2. The language model may still be downloading in the background (watch it in LM Studio, Downloads). You can start Jarvis now; chatting works once the download is done. File: ' + ExpandConstant('{%USERPROFILE}\.openjarvis\model-download.txt') + #13#10 +
-      '   No language model chosen or the download failed? Open LM Studio, download one, then run this installer again.' + #13#10;
+      '1. Start Jarvis (desktop icon). Allow the microphone in your browser and remember the decision.' + #13#10;
+    if FileExists(ExpandConstant('{%USERPROFILE}\.openjarvis\model-download.txt')) then
+      S := S + '2. The language model is still downloading (LM Studio, Downloads). Jarvis can start now; chatting works once it is done.' + #13#10;
     if RagCheck.Checked then
       S := S + '3. Document search: the folders you chose are saved. In LM Studio open a chat and enable the Big RAG plugin; if it shows empty folders, enter the ones from the install log (README, Document search).' + #13#10;
     if TadoCheck.Checked then
       S := S + '4. Tado login did not finish? In the HUD open settings (gear), SMART HOME, TADO LOGIN.' + #13#10;
-    S := S + 'Optional: to use the HUD from your phone or another PC in your home network, run tools\setup-remote-access.ps1 in the Jarvis folder (README).' + #13#10;
     WizardForm.FinishedLabel.Caption := S;
+    WizardForm.FinishedLabel.AdjustHeight;
+    { the check boxes below the text, not over it, and readable on the dark page }
+    WizardForm.RunList.Top := WizardForm.FinishedLabel.Top + WizardForm.FinishedLabel.Height + ScaleY(10);
+    WizardForm.RunList.Color := CBg;
+    WizardForm.RunList.Font.Color := CText;
   end;
 end;
 

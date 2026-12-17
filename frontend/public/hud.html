@@ -328,8 +328,10 @@ async function speak(t){
   outAn=ctx.createAnalyser();outAn.fftSize=1024;const vol=ctx.createGain();vol.gain.value=Math.max(0,Math.min(1,(HS.vol??100)/100));outAn.connect(vol);vol.connect(ctx.destination);
   const srcs=[];let tNext=0,started=false;
   playing={stop(){cancel=true;for(const s of srcs)try{s.stop()}catch{/* not started */}}};   // streamed voice: many small sounds back to back
+  // 2026-12-17: Chatterbox makes speech at about real time (measured on an RTX 5090: 5 s of speech in 4.4-5.2 s), so a busy graphics card
+  // (the language model writing the next sentence) made the voice cut in and out. Start with a 1 s cushion; if it still runs dry, wait 0.45 s once instead of stuttering chunk by chunk.
   const sched=ab=>{if(cancel||!on||interrupted)return;const s=ctx.createBufferSource();s.buffer=ab;s.connect(outAn);const now=ctx.currentTime;
-    if(tNext<now+0.03)tNext=now+(started?0.03:0.15);s.start(tNext);tNext+=ab.duration;srcs.push(s);started=true;state='speaking'};
+    if(tNext<now+0.03)tNext=now+(started?0.45:1.0);s.start(tNext);tNext+=ab.duration;srcs.push(s);started=true;state='speaking'};
   const emit=i16=>{const f=new Float32Array(i16.length);for(let k=0;k<i16.length;k++)f[k]=i16[k]/32768;const ab=ctx.createBuffer(1,f.length,SR);ab.copyToChannel(f,0);sched(ab)};
   let hold=new Int16Array(0);   // the voice engine ends every piece with 0.1-0.5 s of silence (measured): the last 0.55 s is held back and the silent end is cut, so pieces join without a gap
   const pcm=i16=>{const m=new Int16Array(hold.length+i16.length);m.set(hold);m.set(i16,hold.length);const keep=Math.floor(SR*0.55);if(m.length>keep){emit(m.slice(0,m.length-keep));hold=m.slice(m.length-keep)}else hold=m};

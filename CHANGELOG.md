@@ -8,6 +8,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### IronMan J.A.R.V.I.S. HUD v1.62 (2026-12-17)
+
+- **Fixed:** the Chatterbox voice cut in and out while the graphics card was
+  busy (it makes speech at about real time); the HUD now starts it with a 1 s
+  cushion.
+- **Fixed:** a style (fast, slow, whisper...) did almost nothing on a designed
+  live voice. Designed voices with a style now speak straight from the
+  VoiceDesign model, and the style words are stronger.
+- **Fixed:** speech recognition on the graphics card failed in the installer's
+  test (`cublas64_12.dll` not found) and fell back to the processor.
+- **Installer:** a rerun keeps what is installed (no `uv sync` removal of
+  Chatterbox, the NVIDIA libraries and the CUDA build of torch), does not ask
+  LM Studio for the embedding model when it is there, loads the chosen model
+  only once, can be cancelled while the setup script runs, the voice page fits
+  again, the last page is readable, and the HUD speaks with the voice engine
+  chosen in the wizard.
+- **Services tab:** lists the speech engines once they are up, starts without
+  the PowerShell profile, and stops restarting a program that keeps failing
+  (with its last error line).
+
 ### IronMan J.A.R.V.I.S. HUD v1.58 - v1.61 (2026-12-14)
 
 Full version table: `docs/HUD-ARCHITECTURE.md`, section 7.

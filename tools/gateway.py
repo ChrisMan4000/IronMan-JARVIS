@@ -521,6 +521,14 @@ def main() -> int:
             "ssl_keyfile": str(GATEWAY_DIR / "key.pem"),
         }
     )
+    missing = [p for p in tls.values() if not Path(p).is_file()]
+    if missing:  # was an endless restart loop in the Services tab
+        print(
+            "Certificate missing: " + ", ".join(missing)
+            + ". Run tools\\setup-remote-access.ps1 once.",
+            file=sys.stderr,
+        )
+        return 2
     uvicorn.run(app, host="0.0.0.0", port=args.port, log_level="warning", **tls)  # nosec B104 - LAN access is the point
     return 0
 

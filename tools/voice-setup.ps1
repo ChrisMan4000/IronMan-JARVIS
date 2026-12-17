@@ -29,20 +29,33 @@ function Write-VoiceStep([string]$Text) {
   if ($wizardStatus) { Write-WizardLine $wizardStatus.File ('STEP {0}|{1}' -f $wizardStatus.Step, $Text) }
 }
 # runs a small Python test inside the project environment; returns everything it printed (check it for the OK marker)
-function Invoke-ProjectPython([string]$code, [string[]]$pyArgs) {
+# -Live: every line is shown while it runs (long steps such as the first Chatterbox load must not look frozen)
+function Invoke-ProjectPython([string]$code, [string[]]$pyArgs, [switch]$Live) {
   $f = Join-Path $env:TEMP ('jarvis-voice-' + [guid]::NewGuid().ToString('N') + '.py')
   [System.IO.File]::WriteAllText($f, $code, $Utf8)
+  $txt = New-Object System.Collections.Generic.List[string]
   Push-Location $Repo
-  try { $o = & uv run --no-sync python $f @pyArgs 2>&1 } finally { Pop-Location; Remove-Item $f -ErrorAction SilentlyContinue }
-  $txt = @($o | ForEach-Object { "$_" })
-  $txt | Where-Object { $_ -notmatch 'FutureWarning|pynvml' } | Select-Object -Last 6 | ForEach-Object { Write-Host "    $_" }
+  try {
+    & uv run --no-sync python $f @pyArgs 2>&1 | ForEach-Object {
+      $l = "$_"; $txt.Add($l)
+      if ($Live -and $l -match '\w' -and $l -notmatch 'FutureWarning|pynvml|deprecat|HF_TOKEN') { Write-Host "    $l" }
+    }
+  } finally { Pop-Location; Remove-Item $f -ErrorAction SilentlyContinue }
+  if (-not $Live) { $txt | Where-Object { $_ -notmatch 'FutureWarning|pynvml' } | Select-Object -Last 6 | ForEach-Object { Write-Host "    $_" } }
   return ($txt -join "`n")
+}
+# version of an installed Python package in the project environment ('' = not installed)
+function Get-ProjectPackageVersion([string]$Name) {
+  Push-Location $Repo
+  try { $v = & uv run --no-sync python -c "import importlib.metadata as m; print(m.version('$Name'))" 2>$null } catch { $v = '' } finally { Pop-Location }
+  return ("$v").Trim()
 }
 $pyWhisper = @'
 import sys
 import numpy as np
 from faster_whisper import WhisperModel
-from openjarvis.speech.faster_whisper import resolve_model_path
+from openjarvis.speech.faster_whisper import add_cuda_dll_dirs, resolve_model_path
+add_cuda_dll_dirs()   # else cublas64_12.dll is only found when torch was imported first
 m, d, c = sys.argv[1], sys.argv[2], sys.argv[3]
 w = WhisperModel(resolve_model_path(m), device=d, compute_type=c)
 list(w.transcribe(np.zeros(16000, dtype="float32"), language="en")[0])
@@ -166,17 +179,29 @@ try {
 
   $voiceId = ''
   if ($Tts -like 'chatterbox*') {
-    Write-VoiceStep "Voice: installing Chatterbox (several GB, this takes a long time)"
-    uv pip install "chatterbox-tts==0.1.7"   # the version tested on the author's PC (it pins torch 2.6.0 and transformers 5.2.0; torch is upgraded right after)
-    uv pip install --upgrade "torch>=2.7" "torchaudio>=2.7" --index-url https://download.pytorch.org/whl/cu128
-    if ($LASTEXITCODE -ne 0) { Write-JarvisLog "voice: torch upgrade failed (code $LASTEXITCODE); the Chatterbox test below decides" }
-    Write-VoiceStep "Voice: loading Chatterbox once (downloads its model, about 3 GB)"
-    $res = Invoke-ProjectPython $pyChatterbox @($cbModel)
+    # 2026-12-17: a rerun must not install Chatterbox again: its pins (torch 2.6.0, transformers 5.2.0, starlette 0.52) would
+    # replace newer packages every time. Installed already = skipped; the load test below still checks that it works.
+    $cbVer = Get-ProjectPackageVersion 'chatterbox-tts'
+    if ($cbVer) { Write-Host "  Chatterbox $cbVer is already installed, skipped." -ForegroundColor Green }
+    else {
+      Write-VoiceStep "Voice: installing Chatterbox (several GB, this takes a long time)"
+      uv pip install "chatterbox-tts==0.1.7"   # the version tested on the author's PC (it pins torch 2.6.0 and transformers 5.2.0; torch is upgraded right after)
+      uv pip install --upgrade "torch>=2.7" "torchaudio>=2.7" --index-url https://download.pytorch.org/whl/cu128
+      if ($LASTEXITCODE -ne 0) { Write-JarvisLog "voice: torch upgrade failed (code $LASTEXITCODE); the Chatterbox test below decides" }
+    }
+    # a processor-only torch (e.g. put in by an older setup's 'uv sync') cannot run Chatterbox on the graphics card: swap in the CUDA build
+    $tv = Get-ProjectPackageVersion 'torch'
+    if ($hw.Nvidia -and $tv -and ($tv -notmatch '\+cu')) {
+      Write-VoiceStep "Voice: installing the graphics card build of torch (about 3 GB)"
+      uv pip install --upgrade "torch>=2.7" "torchaudio>=2.7" --index-url https://download.pytorch.org/whl/cu128
+    }
+    Write-VoiceStep "Voice: loading Chatterbox once (first time downloads its model, about 3 GB; the lines below show the progress)"
+    $res = Invoke-ProjectPython $pyChatterbox @($cbModel) -Live
     if (($res -notmatch 'CHATTERBOX_OK') -and $cbModel -ne 'turbo') {
       # the bigger Multilingual model did not load (memory?): try the lighter Turbo once (English only)
       Write-Host "  Chatterbox Multilingual did not load. Trying the lighter Chatterbox Turbo (English only)..." -ForegroundColor Yellow
       $cbModel = 'turbo'; $Tts = 'chatterbox-turbo'
-      $res = Invoke-ProjectPython $pyChatterbox @($cbModel)
+      $res = Invoke-ProjectPython $pyChatterbox @($cbModel) -Live
     }
     if ($res -match 'CHATTERBOX_OK') {
       # the 5 extra Chatterbox voices (made with Kokoro, Apache-2.0) and their samples for the HUD settings; existing files are kept

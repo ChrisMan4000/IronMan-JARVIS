@@ -59,6 +59,7 @@ Voice (wake word or F6) → faster-whisper → text → HUD → Jarvis server `/
 |---|---|---|
 | v1.00 | 2026-11-06 | first numbered release of the HUD: version shown in tab and CORE STATUS; this document |
 | v1.43 | 2026-11-06 | the number after the dot now counts the iterations (git commits that changed the HUD files; 42 before this one); the private home world page has its own number |
+| v1.62 | 2026-12-17 | Chatterbox voice starts with a 1 s cushion (it ran at about real time and cut in and out while the GPU was busy); live voice: styles work on designed voices (spoken by the VoiceDesign model), stronger style words; installer reruns keep installed parts; Services tab lists the speech engines |
 | v1.61 | 2026-12-14 | phone: microphone question right at the start; the gateway can show local dashboards listed in `gateway/apps.json` (`{"name": port}`) under `/<name>/`, behind the same login. Memory and warm-up use the model that is loaded, so a model switch no longer brings the old one back. Live voice collects 1.2 s of audio first, so a busy GPU is not heard as holes. Weather shows snow instead of rain when it snows |
 | v1.60 | 2026-12-14 | phone: talk over Jarvis (own microphone and echo check per phone, one WebSocket `/voice/phone`); token counter and trash button above the chat box, smaller model picker |
 | v1.59 | 2026-12-14 | phone: live voice through the gateway, the old voice speaks if the engine is off |

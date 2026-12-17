@@ -29,16 +29,17 @@ MAX_UPLOAD = 40_000_000
 HOME_VOICES = Path.home() / ".openjarvis" / "voices"
 REFS = config.ROOT / "voices" / "_refs.json"
 SPEAKERS = {   # Qwen3-TTS CustomVoice built-in speakers
-    "Ryan": "Dynamic male, strong rhythm (English)", "Aiden": "Sunny American male (English)",
+    "Ryan": "Dynamic male, strong rhythm (English)", "Aiden": "Character",
     "Vivian": "Bright young female (Chinese)", "Serena": "Warm gentle female (Chinese)",
     "Uncle_Fu": "Low mellow older male (Chinese)", "Dylan": "Clear young male (Beijing)",
     "Eric": "Husky lively male (Sichuan)", "Ono_Anna": "Playful female (Japanese)", "Sohee": "Warm emotional female (Korean)"}
 STYLES = {
+    # strong words on purpose: mild ones ("Speak slowly and clearly.") changed almost nothing (measured 2026-12-17)
     "neutral": "", "dramatic": "Speak in a very dramatic, theatrical, intense way with big emotion.",
-    "calm": "Speak slowly, calm and soothing.", "excited": "Speak excited, energetic and enthusiastic.",
-    "whisper": "Whisper softly and intimately.", "angry": "Speak angry and sharp.",
-    "sad": "Speak sad and quiet.", "butler": "Speak like a dry, polished, ironic British butler.",
-    "fast": "Speak fast and brisk.", "slow": "Speak slowly and clearly."}
+    "calm": "Speak very calmly and slowly, soft and soothing.", "excited": "Speak very excited and energetic, fast and loud, full of enthusiasm.",
+    "whisper": "Whisper very softly, almost silent.", "angry": "Speak very angry, loud and sharp.",
+    "sad": "Speak very sad, slow and quiet, close to tears.", "butler": "Speak like a dry, polished, ironic British butler.",
+    "fast": "Speak very fast, rushed and brisk.", "slow": "Speak very slowly, with long pauses between words."}
 
 
 def all_voices(cfg):

@@ -25,6 +25,30 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
+def add_cuda_dll_dirs() -> None:
+    """Windows: let CTranslate2 find cublas64_12.dll and cuDNN in the pip packages.
+
+    Looks in nvidia-*-cu12 and torch/lib.
+
+    Without this the graphics card only works when torch happened to be imported
+    first ("Library cublas64_12.dll is not found or cannot be loaded", seen in the
+    installer's speech test). Safe to call more than once.
+    """
+    if os.name != "nt":
+        return
+    import site
+    from pathlib import Path
+
+    for sp in site.getsitepackages():
+        for d in list(Path(sp, "nvidia").glob("*/bin")) + [Path(sp, "torch", "lib")]:
+            if d.is_dir() and str(d) not in os.environ.get("PATH", ""):
+                try:
+                    os.add_dll_directory(str(d))
+                except OSError:
+                    continue
+                os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
+
+
 def resolve_model_path(size: str) -> str:
     """Return a model name/path that CTranslate2 can open.
 
@@ -120,6 +144,7 @@ class FasterWhisperBackend(SpeechBackend):
                 )
                 raise ImportError(self._last_error)
             compute_type = self._resolve_compute_type()
+            add_cuda_dll_dirs()
             self._model = WhisperModel(
                 resolve_model_path(self._model_size),
                 device=self._device,
