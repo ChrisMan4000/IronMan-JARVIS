@@ -124,13 +124,22 @@ catch {
 }
 if (-not (Wait-For $lmsUrl "LM Studio")) { Exit-WithMessage "LM Studio did not answer on port $JarvisLmStudioPort." }
 
+# --- Step 1b: the newest installed CUDA engine (LM Studio's engine updates can leave an older one selected)
+$engineChanged = Set-NewestCudaEngine $lms
+
 # --- Step 2: make sure one model is loaded, with the context size saved by the HUD
 $info = Get-LoadedModel
 if ($info -and -not (Test-ModelId $info.id)) { Exit-WithMessage "The loaded model's name has unexpected characters, refusing to use it: $($info.id)" }
 if ($info) {
   $model = $info.id
   $want = Get-SavedContext $model
-  if (-not $KeepContext -and $lms -and $info.loaded_context_length -and [int]$info.loaded_context_length -ne $want) {
+  if ($engineChanged) {
+    # a loaded model keeps running on the old engine until it is loaded again
+    if ($KeepContext -and $info.loaded_context_length) { $want = [int]$info.loaded_context_length }
+    Write-Host "Reloading $model on the new engine..." -ForegroundColor Yellow
+    & $lms unload --all
+    & $lms load $model -c $want -y @lmsPar
+  } elseif (-not $KeepContext -and $lms -and $info.loaded_context_length -and [int]$info.loaded_context_length -ne $want) {
     Write-Host "Model $model is loaded with context $($info.loaded_context_length), saved context is $want - reloading..." -ForegroundColor Yellow
     & $lms unload --all
     & $lms load $model -c $want -y @lmsPar
@@ -191,6 +200,9 @@ if (-not (Wait-For "http://127.0.0.1:$JarvisServerPort/health" "Jarvis" 900)) {
   Write-Host "The Jarvis server is still starting (first start can be slow). The HUD is already open; watch the 'Jarvis Server' terminal tab." -ForegroundColor Yellow
   Write-JarvisLog "server health not answered within 15 minutes, HUD was already open"
 }
+
+# --- Step 4c: check the engine once more: LM Studio installs engine updates shortly after it opens (the loaded model is left alone, this is for the next load)
+if ($JarvisEngine -ne 'cloud') { Set-NewestCudaEngine $lms | Out-Null }
 
 # --- Step 5: minimise the terminal windows and remember them, so Stop Jarvis can close them even when their title has changed
 Import-JarvisWindowApi

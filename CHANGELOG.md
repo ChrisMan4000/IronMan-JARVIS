@@ -31,6 +31,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   LM Studio and the model (on a slow PC the model load took so long that the
   HUD never opened). Every start step and a stopped start are noted in
   `logs\scripts.log`.
+- **Start:** Jarvis selects the newest installed CUDA engine in LM Studio that
+  the graphics driver supports. LM Studio's own engine updates could leave an
+  older one selected (slow model loads).
 - **Services tab:** a "Running now" list of everything Jarvis runs (server,
   LM Studio and its model, each helper program, the speech engines and whether
   their models are loaded, and which voice the HUD uses). It is drawn at once

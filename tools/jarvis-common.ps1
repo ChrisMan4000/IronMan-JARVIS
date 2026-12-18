@@ -157,6 +157,59 @@ function Find-NvidiaSmi {
   return $null
 }
 
+function Get-CudaDriverVersion {
+  # Newest CUDA the NVIDIA driver supports, as LM Studio writes it in its engines (13.5 = 13050), 0 without an NVIDIA card.
+  $smi = Find-NvidiaSmi
+  if (-not $smi) { return 0 }
+  if (((& $smi 2>$null) -join "`n") -match 'CUDA (?:UMD )?Version:\s*(\d+)\.(\d+)') { return ([int]$Matches[1] * 1000 + [int]$Matches[2] * 10) }
+  return 0
+}
+
+function Select-NewestCudaEngine($Engines, [int]$Driver) {
+  # The best of LM Studio's CUDA engines (Name, Version, MinDriver): the newest CUDA generation the driver supports, then its newest version.
+  # An engine name without a number ("nvidia-cuda-avx2") is the old CUDA 11.
+  if ($Driver -le 0) { return $null }
+  $ok = foreach ($e in @($Engines)) {
+    if ($e.Name -notmatch '^llama\.cpp-win-x86_64-nvidia-cuda(\d*)-avx2$') { continue }
+    $gen = 11; if ($Matches[1]) { $gen = [int]$Matches[1] }
+    $v = $null
+    if (-not [version]::TryParse([string]$e.Version, [ref]$v) -or [int]$e.MinDriver -gt $Driver) { continue }
+    [pscustomobject]@{ Alias = "$($e.Name)@$($e.Version)"; Gen = $gen; Ver = $v }
+  }
+  return ($ok | Sort-Object Gen, Ver -Descending | Select-Object -First 1).Alias
+}
+
+function Set-NewestCudaEngine([string]$Lms) {
+  # LM Studio's own engine updates can leave an older CUDA engine selected (the last one installed wins). Selects the newest installed one again.
+  # True only when the engine was changed. Without an NVIDIA card nothing happens. LM Studio must be running.
+  $dir = Join-Path $env:USERPROFILE '.lmstudio\extensions\backends'
+  $pref = Join-Path $env:USERPROFILE '.lmstudio\.internal\backend-preferences-v2.json'
+  if (-not $Lms -or -not (Test-Path $pref)) { return $false }
+  try {
+    $driver = Get-CudaDriverVersion
+    if (-not $driver) { return $false }
+    $found = foreach ($d in @(Get-ChildItem $dir -Directory -Filter 'llama.cpp-win-x86_64-nvidia-cuda*' -ErrorAction SilentlyContinue)) {
+      $mf = Join-Path $d.FullName 'backend-manifest.json'
+      if (Test-Path $mf) { $m = Get-Content $mf -Raw | ConvertFrom-Json; [pscustomobject]@{ Name = $m.name; Version = $m.version; MinDriver = [int]$m.gpu.minimum_driver_version } }
+    }
+    $best = Select-NewestCudaEngine $found $driver
+    $p = Get-Content $pref -Raw | ConvertFrom-Json
+    $name = [string]$p.formatDefaults.gguf
+    $old = "$name@$($p.versions.$name)"
+    if (-not $best -or $best -eq $old) { return $false }
+    & $Lms runtime select $best 2>&1 | Out-Null
+    # an engine that cannot see the graphics card is no use: back to the one from before
+    if ($LASTEXITCODE -ne 0 -or ((& $Lms runtime survey 2>&1) -join "`n") -notmatch '\(CUDA') {
+      Write-JarvisLog "LM Studio engine $best does not work here, back to $old"
+      & $Lms runtime select $old 2>&1 | Out-Null
+      return $false
+    }
+    Write-Host "LM Studio engine: $best (was $old)" -ForegroundColor Green
+    Write-JarvisLog "LM Studio engine set to $best (was $old)"
+    return $true
+  } catch { Write-JarvisLog "LM Studio engine check failed: $($_.Exception.Message)"; return $false }
+}
+
 function Get-HardwareInfo {
   # Vram: NVIDIA graphics memory in GB (0 without NVIDIA card), Ram: GB, Nvidia/Arm: true or false. Read-only.
   $vram = 0

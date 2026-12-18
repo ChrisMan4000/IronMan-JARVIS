@@ -122,3 +122,20 @@ Describe 'Write-WizardLine' {
   It 'does nothing without a file' { { Write-WizardLine '' 'x' } | Should Not Throw }
   Remove-Item $f -ErrorAction SilentlyContinue
 }
+
+Describe 'Select-NewestCudaEngine' {
+  $n = 'llama.cpp-win-x86_64-nvidia-cuda{0}-avx2'
+  $e = @(
+    [pscustomobject]@{ Name = ($n -f '13'); Version = '2.9.0'; MinDriver = 13000 }
+    [pscustomobject]@{ Name = ($n -f '13'); Version = '2.87.0'; MinDriver = 13000 }
+    [pscustomobject]@{ Name = ($n -f '12'); Version = '2.87.1'; MinDriver = 12040 }
+    [pscustomobject]@{ Name = ($n -f ''); Version = '2.87.1'; MinDriver = 0 }
+  )
+  It 'picks the newest CUDA generation, then the newest version' { Select-NewestCudaEngine $e 13050 | Should Be (($n -f '13') + '@2.87.0') }
+  It 'takes a later CUDA generation by itself' { Select-NewestCudaEngine ($e + [pscustomobject]@{ Name = ($n -f '14'); Version = '3.0.0'; MinDriver = 14000 }) 14000 | Should Be (($n -f '14') + '@3.0.0') }
+  It 'skips engines the driver is too old for' { Select-NewestCudaEngine $e 12080 | Should Be (($n -f '12') + '@2.87.1') }
+  It 'picks nothing without an NVIDIA card or engines' {
+    Select-NewestCudaEngine $e 0 | Should BeNullOrEmpty
+    Select-NewestCudaEngine @() 13050 | Should BeNullOrEmpty
+  }
+}
