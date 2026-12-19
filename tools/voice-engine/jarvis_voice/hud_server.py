@@ -362,6 +362,9 @@ def main():
 
     @app.websocket("/ws")
     async def ws_ep(ws: WebSocket):
+        if ws.headers.get("origin") not in HUD_ORIGINS:      # any other website could listen in or speak here too
+            await ws.close(1008)
+            return
         await ws.accept()
         clients.add(ws)
         e = st["engine"]
