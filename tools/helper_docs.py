@@ -6,19 +6,45 @@ file types that could run scripts in the browser are sent as plain text.
 
 from __future__ import annotations
 
+import difflib
+import html
+import json
 import mimetypes
 import os
+import re
 import threading
 import time
+import unicodedata
 from typing import Any
 
 from helper_http import Handler, query, send
 
 from openjarvis.tools import rag_cache
 
-DOC_ROOT = os.environ.get("JARVIS_DOC_ROOT") or os.path.join(
-    os.path.expanduser("~"), "Documents", "ORACLE"
+# Settings of the Big RAG plugin, written by the installer: names the documents folder.
+RAG_CONFIG = os.path.join(
+    os.path.expanduser("~"), ".lmstudio", "big-rag-tools-config.json"
 )
+
+
+def doc_root() -> str:
+    """The documents folder: JARVIS_DOC_ROOT, else the folder the search index was
+    made from (Big RAG settings), else Documents\\ORACLE."""
+    root = os.environ.get("JARVIS_DOC_ROOT")
+    if root:
+        return root
+    try:
+        with open(RAG_CONFIG, encoding="utf-8-sig") as fh:
+            root = json.load(fh).get("documentsDirectory")
+    except (OSError, ValueError, AttributeError):  # no plugin, or a broken file
+        root = None
+    if isinstance(root, str) and root.strip():
+        return root.strip()
+    return os.path.join(os.path.expanduser("~"), "Documents", "ORACLE")
+
+
+DOC_ROOT = doc_root()
+SAME_NAME = 0.95  # how alike a misspelled name must be to count as the same file
 DOC_MAP_REFRESH = 600  # seconds between re-reads of the folder
 COUNT_REFRESH = 600  # seconds between checks for a changed document index
 ACTIVE_TYPES = {
@@ -32,8 +58,23 @@ ACTIVE_TYPES = {
 }
 
 
+def _key(name: str) -> str:
+    """A file name for comparing: lower case, one form of umlauts and spaces."""
+    text = unicodedata.normalize("NFC", html.unescape(name))
+    return " ".join(text.lower().split())
+
+
+def _misspelled(name: str, names: dict[str, str]) -> str | None:
+    """The one file a slightly misspelled name means, or None. The digits must be
+    the same: another year or part number is another document."""
+    digits = re.findall(r"\d+", name)
+    near = difflib.get_close_matches(name, names, n=2, cutoff=SAME_NAME)
+    near = [k for k in near if re.findall(r"\d+", k) == digits]
+    return names[near[0]] if len(near) == 1 else None
+
+
 class DocIndex:
-    """Lower-case file name -> full path of every ORACLE file, re-read every
+    """Comparable file name -> full path of every ORACLE file, re-read every
     DOC_MAP_REFRESH seconds (one walk at a time, readers get a finished map)."""
 
     def __init__(self) -> None:
@@ -52,7 +93,7 @@ class DocIndex:
                 names: dict[str, str] = {}
                 for root, _dirs, files in os.walk(DOC_ROOT):
                     for f in files:
-                        names.setdefault(f.lower(), os.path.join(root, f))
+                        names.setdefault(_key(f), os.path.join(root, f))
                 self._names, self._read_at = names, time.time()
             return self._names
 
@@ -71,8 +112,9 @@ def inside_root(path: str) -> bool:
 
 
 def find_doc(name: str | None) -> str | None:
-    """Full path of a document by file name (exact, else unique partial), or None."""
-    name = (name or "").strip().lower()
+    """Full path of a document by file name (exact, else unique partial, else
+    slightly misspelled), or None."""
+    name = _key(name or "")
     if not name:
         return None
     names = doc_index.names()
@@ -80,6 +122,8 @@ def find_doc(name: str | None) -> str | None:
     if not path:
         hits = [p for k, p in names.items() if name in k or k in name]
         path = hits[0] if len(hits) == 1 else None
+        if not hits:
+            path = _misspelled(name, names)
     return path if path and inside_root(path) else None
 
 

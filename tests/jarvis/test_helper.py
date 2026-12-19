@@ -309,6 +309,36 @@ def test_find_doc(oracle):
     assert helper_docs.find_doc("missing.pdf") is None
 
 
+def test_find_doc_accepts_small_spelling_differences(oracle):
+    # the model writes names slightly differently from the file on disk
+    (oracle / "Kipppunkte_ausgel\u00f6st_werden_k\u00f6nnten_Q&A.pdf").write_bytes(
+        b"%PDF"
+    )
+    helper_docs.doc_index.forget()
+    for name in (
+        "Kipppunkte_ausgelo\u0308st_werden_ko\u0308nnten_Q&A.pdf",  # split umlaut
+        "Kipppunkte_ausgel\u00f6st_werden_k\u00f6nnten_Q&amp;A.pdf",
+        "Kipppunkte_ausgel\u00f6st_werden_k\u00f6nten_Q&A.pdf",  # a letter missing
+    ):
+        assert helper_docs.find_doc(name), name
+    assert helper_docs.find_doc("IPCC  Report 2026.pdf")
+    assert helper_docs.find_doc("IPCC Report 2025.pdf") is None  # another year
+
+
+def test_doc_root(tmp_path, monkeypatch):
+    cfg = tmp_path / "rag.json"
+    monkeypatch.setattr(helper_docs, "RAG_CONFIG", str(cfg))
+    monkeypatch.delenv("JARVIS_DOC_ROOT", raising=False)
+    default = os.path.join(os.path.expanduser("~"), "Documents", "ORACLE")
+    assert helper_docs.doc_root() == default  # no settings file
+    cfg.write_text("broken", encoding="utf-8")
+    assert helper_docs.doc_root() == default
+    cfg.write_text('{"documentsDirectory": "D:/Library"}', encoding="utf-8-sig")
+    assert helper_docs.doc_root() == "D:/Library"
+    monkeypatch.setenv("JARVIS_DOC_ROOT", "E:/Docs")
+    assert helper_docs.doc_root() == "E:/Docs"
+
+
 def test_links_out_of_the_folder_are_not_served(oracle):
     if not (oracle / "link.txt").is_symlink():
         pytest.skip("symlinks not available")
