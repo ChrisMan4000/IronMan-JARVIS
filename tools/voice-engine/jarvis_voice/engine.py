@@ -17,6 +17,7 @@ from enum import Enum
 import numpy as np
 
 from .chunker import Chunker, clean
+from .speakable import expand
 
 FRAME_MS = 32
 
@@ -294,7 +295,7 @@ class Engine:
         t = time.perf_counter()
         loop = asyncio.get_running_loop()
         if not hasattr(self.tts, "stream"):
-            pcm, sr = await loop.run_in_executor(self.tts_pool, self.tts.synth, piece, lang)
+            pcm, sr = await loop.run_in_executor(self.tts_pool, self.tts.synth, expand(piece, lang), lang)
             if gen != self.gen:
                 return False                 # stale audio: never queued
             self._stamp(st, t)
@@ -305,7 +306,7 @@ class Engine:
 
         def work():                          # GPU thread: stops at the next chunk after an interrupt
             try:
-                for pcm, sr in self.tts.stream(piece, lang):
+                for pcm, sr in self.tts.stream(expand(piece, lang), lang):   # short forms, %, money said as words
                     if gen != self.gen:
                         break
                     loop.call_soon_threadsafe(q.put_nowait, (pcm, sr))

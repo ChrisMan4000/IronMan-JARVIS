@@ -312,3 +312,14 @@ def test_short_answer_does_not_wait_for_cushion():
     p.play(1, np.full(2400, 0.1, np.float32), 24000)
     p.finish(1)
     assert p.pull(480).all()
+
+def test_chunker_keeps_short_forms_together():
+    c = Chunker()
+    out = c.feed("Das ist z.B. ein langer Test, am 3. Mai, e.g. this one. Next part here. ") + c.flush()
+    assert not any(p.endswith(("z.B.", "3.", "e.g.")) for p in out), out
+
+
+def test_expand_short_forms_en_de():
+    from jarvis_voice.speakable import expand
+    assert expand("e.g. 20% for $5, etc.", "en") == "for example 20 percent for 5 dollars, et cetera."
+    assert expand("z.B. 5 € bzw. 12°C usw.", "de") == "zum Beispiel 5 Euro beziehungsweise 12 Grad Celsius und so weiter."

@@ -301,11 +301,17 @@ async function bargeStart(){
 /* temperatures are read aloud in words: 12°C -> 'twelve degrees centigrade', -3 °F -> 'minus three degrees Fahrenheit' */
 function spokenTemp(t){return t.replace(/(?:(?<![\w.])(-|\u2212)\s?)?(\d+(?:[.,]\d+)?)\s*(?:°\s*([CF])\b|\u2103|\u2109|°)/gi,(m,sg,n,u)=>{const f=m.indexOf('\u2109')>=0?'F':m.indexOf('\u2103')>=0?'C':(u||'').toUpperCase();
   return (sg?'minus ':'')+n+(n==='1'?' degree':' degrees')+(f==='C'?' centigrade':f==='F'?' Fahrenheit':'')})}
+/* short forms, %, money and units are read as words, English or German (same list as voice-engine speakable.py); also stops a sentence cut after 'z.B.' or 'e.g.' */
+function sayable(t,lang){const de=/^de/i.test(lang||''),W=de?{'%':'Prozent','\u20ac':'Euro','$':'Dollar','\u00a3':'Pfund'}:{'%':'percent','\u20ac':'euros','$':'dollars','\u00a3':'pounds'};
+  const R=de?[[/\busw\.(?=\s+[A-Z\u00c4\u00d6\u00dc]|\s*$)/g,'und so weiter.'],[/\bz\.\s?B\./gi,'zum Beispiel'],[/\bd\.\s?h\./gi,'das hei\u00dft'],[/\bu\.\s?a\./gi,'unter anderem'],[/\busw\./gi,'und so weiter'],[/\bbzw\./gi,'beziehungsweise'],[/\bca\./gi,'circa'],[/\bevtl\./gi,'eventuell'],[/\bggf\./gi,'gegebenenfalls'],[/\binkl\./gi,'inklusive'],[/\bzzgl\./gi,'zuz\u00fcglich'],[/\bvgl\./gi,'vergleiche'],[/\bbspw\./gi,'beispielsweise'],[/\bNr\./g,'Nummer'],[/\bDr\./g,'Doktor'],[/\bProf\./g,'Professor'],[/\bMio\./g,'Millionen'],[/\bMrd\./g,'Milliarden'],[/\bkm\/h\b/gi,'Kilometer pro Stunde'],[/\s?&\s?/g,' und '],[/\bdegrees? centigrade\b/gi,'Grad Celsius'],[/\bdegrees? Fahrenheit\b/gi,'Grad Fahrenheit']]
+    :[[/\betc\.(?=\s+[A-Z]|\s*$)/g,'et cetera.'],[/\be\.\s?g\./gi,'for example'],[/\bi\.\s?e\./gi,'that is'],[/\betc\./gi,'et cetera'],[/\bvs\.?(?=\s)/gi,'versus'],[/\bapprox\./gi,'approximately'],[/\bincl\./gi,'including'],[/\bMrs\./g,'Missus'],[/\bMr\./g,'Mister'],[/\bDr\./g,'Doctor'],[/\bProf\./g,'Professor'],[/\bkm\/h\b/gi,'kilometres per hour'],[/\s?&\s?/g,' and ']];
+  for(const [a,b] of R)t=t.replace(a,b);const N='(\\d+(?:[.,]\\d+)*)';
+  return t.replace(new RegExp(N+'\\s?%','g'),(m,n)=>n+' '+W['%']).replace(new RegExp('([\u20ac$\u00a3])\\s?'+N,'g'),(m,c,n)=>n+' '+W[c]).replace(new RegExp(N+'\\s?([\u20ac$\u00a3])','g'),(m,n,c)=>n+' '+W[c]).replace(new RegExp(N+'\\s?EUR\\b','g'),(m,n)=>n+' '+W['\u20ac']).replace(/\s{2,}/g,' ').trim()}
 async function speak(t){
   const clean=spokenTemp(t).replace(/\[([^\]]*)\]\(\s*[^)\s]*\)/g,'$1').replace(/(?:https?:\/\/|www\.)\S+/gi,'').replace(/[*#`_>~]/g,'').replace(/\s+/g,' ').replace(/(\d+\s?%\s*confidence)\s*,/gi,'$1').trim();   // no comma pause after the confidence phrase; links and the ~~ / ** marks are not read aloud (markdown links keep their text)
   if(!clean||!on)return;
   // the source list is never read aloud; the rest of the answer is read in full, sentence by sentence (the next piece is prepared while one plays)
-  let spoken=clean.replace(/\s*\bSources?:.*$/i,'').trim();
+  let spoken=clean.replace(/\s*\bSources?:.*$/i,'').trim();spoken=sayable(spoken,window.jvSpeakLang?window.jvSpeakLang(spoken):'en');
   if(!spoken)return;
   const parts=(spoken.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g)||[spoken]).map(x=>x.trim()).filter(Boolean);
   const chunks=[];let cur='';

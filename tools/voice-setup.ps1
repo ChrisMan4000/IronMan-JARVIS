@@ -121,7 +121,8 @@ try {
       @{ Id = 'kokoro'; Text = 'Kokoro' },
       @{ Id = 'chatterbox'; Text = 'Chatterbox Multilingual V3   (newest, 23 languages, about 4 GB graphics memory)' },
       @{ Id = 'chatterbox-v2'; Text = 'Chatterbox Multilingual V2   (older weights, 23 languages, about 4 GB graphics memory)' },
-      @{ Id = 'chatterbox-turbo'; Text = 'Chatterbox Turbo   (English only, lighter and faster, about 3 GB graphics memory)' }
+      @{ Id = 'chatterbox-turbo'; Text = 'Chatterbox Turbo   (English only, lighter and faster, about 3 GB graphics memory)' },
+      @{ Id = 'live'; Text = 'Qwen live voice only   (you can talk over it; installed in a later step, about 16 GB; no Chatterbox, no Kokoro)' }
     )
     $defT = '1'
     for ($i = 0; $i -lt $opts.Count; $i++) {
@@ -131,7 +132,7 @@ try {
     }
     $n = (Read-Host "  Which voice? (1-$($opts.Count), Enter = $defT)").Trim()
     if ($n -eq '') { $n = $defT }
-    if ($n -match '^[1-4]$') { $Tts = $opts[[int]$n - 1].Id } else { $Tts = 'kokoro' }
+    if ($n -match '^[1-5]$') { $Tts = $opts[[int]$n - 1].Id } else { $Tts = 'kokoro' }
     if ($Tts -like 'chatterbox*' -and -not $VoiceClip) {
       $VoiceClip = (Read-Host "  Optional: path of a .wav/.mp3/.flac clip of YOUR OWN voice (10-20 s, clear). Enter = the built-in voice").Trim().Trim('"')
     }

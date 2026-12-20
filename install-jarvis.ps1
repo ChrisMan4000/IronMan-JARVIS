@@ -800,7 +800,9 @@ $livePy = Join-Path $liveDir '.venv\Scripts\python.exe'
 $useLive = $false
 if (Test-Path (Join-Path $liveDir 'install.ps1')) {
   if ($FromWizard) { $useLive = [bool]$WantLiveVoice -or $TtsChoice -eq 'live' }
-  elseif ((Find-NvidiaSmi) -and -not (Test-Path $livePy)) { $useLive = Get-Consent "Install the live voice (streaming voice you can talk over; NVIDIA graphics card, about 16 GB download, see tools\voice-engine\README.md)?" }
+  # 2026-12-20: 'Qwen live voice only' picked in step 8 (server voice = none): install it without asking, no other voice
+  elseif ((Find-NvidiaSmi) -and ("$(Get-Content (Join-Path $Cfg 'config.toml') -Raw -ErrorAction SilentlyContinue)" -match '(?m)^[ \t]*tts_backend[ \t]*=[ \t]*"none"')) { $useLive = $true; $TtsChoice = 'live' }
+  # 2026-12-20: no second question: Kokoro or Chatterbox chosen in step 8 = that voice only, never Qwen on top
 }
 if ($useLive -and (Test-Path $livePy)) { Write-Host "  Live voice already installed, skipped." -ForegroundColor Green }
 elseif ($useLive -and -not (Find-NvidiaSmi)) {
@@ -829,7 +831,7 @@ if ($FromWizard -and (Test-Path $livePy)) {
     $hsObj['qv'] = [bool]$useLive
     [System.IO.File]::WriteAllText($hsFile, ($hsObj | ConvertTo-Json -Compress), $Utf8)
     if ($useLive) { Write-Host "  HUD voice engine: QWEN LIVE (switch in the HUD settings, VOICE > ENGINE)." -ForegroundColor Green }
-    else { Write-Host "  HUD voice engine: CHATTERBOX / KOKORO as chosen (QWEN LIVE stays available in the HUD settings)." -ForegroundColor Green }
+    else { Write-Host "  HUD voice engine: CHATTERBOX / KOKORO as chosen (one voice only)." -ForegroundColor Green }
   } catch { Write-JarvisLog "hud-settings.json not updated: $($_.Exception.Message)" }
 }
 # ---------- final checks ----------

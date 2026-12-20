@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### IronMan J.A.R.V.I.S. HUD v1.63 (2026-12-20)
+
+- **Added:** the voice says short forms, percent, money and units as words, in
+  English and German (e.g., etc., z.B., usw., bzw., %, €, $, °C, km/h), and no
+  longer pauses after "z.B." or "e.g." or a date like "am 3. Mai"
+  (`tools/voice-engine/jarvis_voice/speakable.py`; Chatterbox path: `sayable()`
+  in `hud.html`).
+- **Changed:** one voice only, everywhere. With the Qwen live voice chosen, the
+  settings show no Chatterbox parts, the HUD uses no Chatterbox stand-in while
+  the live voice starts, and the console install offers "Qwen live voice only"
+  and no longer asks to add the live voice on top of Kokoro or Chatterbox.
+- **Fixed:** document search finds the documents folder from the Big RAG
+  settings.
+
 ### IronMan J.A.R.V.I.S. HUD v1.62 (2026-12-17)
 
 - **Fixed:** the Chatterbox voice cut in and out while the graphics card was

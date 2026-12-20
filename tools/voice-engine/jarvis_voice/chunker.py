@@ -1,6 +1,8 @@
 """Turns a token stream into speakable pieces: first piece short (fast first audio), then sentences."""
 import re
 
+from .speakable import NO_END
+
 _END = re.compile(r"[.!?…:;]\s|[.!?…]$|\n")
 _SOFT = re.compile(r",\s")
 # A Markdown link keeps its label. One inner pair of brackets is allowed in label and address ("[[1]](url)",
@@ -34,6 +36,8 @@ class Chunker:
     def _cut(self):
         b = self.buf
         m = _END.search(b, self.first_min if self.first else 1)
+        while m and NO_END.search(b[:m.start() + 1]):   # "z.B. das", "e.g. this", "am 3. Mai": not a sentence end
+            m = _END.search(b, m.end())
         cut = m.end() if m else None
         if cut is None and self.first and len(b) >= self.first_soft:
             s = _SOFT.search(b, self.first_min)

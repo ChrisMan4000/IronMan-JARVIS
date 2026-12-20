@@ -120,6 +120,8 @@
     micAn = pMic || fMic; outAn = pOut || fOut; state = 'listening'; tx({ type: 'on' });
   };
   window.speak = async function (t) {
+    // 2026-12-20: Qwen chosen = no Chatterbox stand-in while the engine starts or is offline (one voice only)
+    if (S.qv && !REMOTE && !noLive && !online && seen()) return;
     if (!active() || (REMOTE && !micSrc)) return origSpeak.apply(this, arguments);
     if (!on) return;
     let x = (typeof spokenTemp === 'function' ? spokenTemp(t) : t).replace(/\[([^\]]*)\]\(\s*[^)\s]*\)/g, '$1').replace(/(?:https?:\/\/|www\.)\S+/gi, '')
@@ -157,7 +159,10 @@
     const e = document.getElementById('jvQvSt'); if (!e) return;
     const has = online || seen(), useQ = S.qv && has;   // no engine on this PC = old voice section only
     const er = document.getElementById('jvQvEngRow'); if (er) er.style.display = has ? '' : 'none';
-    const msg = !useQ ? '' : !online ? 'ENGINE STARTING / OFFLINE · Chatterbox speaks meanwhile' : vstat;
+    // Qwen on: no CHATTERBOX button in the ENGINE switch and an open Chatterbox voice list closes (button is back when the engine is missing)
+    const cbOpt = document.querySelector('#jvSet .jvseg[data-k="qv"] button[data-v="false"]'); if (cbOpt) cbOpt.style.display = useQ ? 'none' : '';
+    const fl2 = document.getElementById('jvFly'), cbb = document.getElementById('jvCb'); if (useQ && fl2 && cbb && !fl2.classList.contains('hide')) cbb.click();
+    const msg = !useQ ? '' : !online ? 'ENGINE STARTING / OFFLINE' : vstat;
     e.className = online && !vstat ? 'ok' : 'bad'; e.textContent = msg; e.style.display = msg ? '' : 'none';
     const q = document.getElementById('jvQv'), c = document.getElementById('jvCbGrp');
     if (q) q.style.display = useQ ? '' : 'none'; if (c) c.style.display = useQ ? 'none' : '';
