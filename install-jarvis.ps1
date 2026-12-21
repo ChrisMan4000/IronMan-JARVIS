@@ -25,6 +25,7 @@ param(
 [string]$WebSearchEngine = '',# firecrawl|tavily|duckduckgo|youcom|serply (empty = no web search)
 [switch]$WantOxxify, [string]$OxxifyIp = '',
 [switch]$WantLiveVoice,       # optional live voice engine (tools\voice-engine, NVIDIA only, about 16 GB download)
+[switch]$WantMood,            # Jarvis reads your mood from your voice (part of the live voice engine; 2 GB model at the first start)
 [switch]$WantOpenDevice, [string]$OpenName = '', [string]$OpenAddr = '', [string]$OpenWhat = '',
 [string]$StatusFile = ''      # the wizard reads progress lines from this file
 )
@@ -259,10 +260,12 @@ $cfgFile = "$Cfg\config.toml"
 if (-not (Test-Path $cfgFile)) { Copy-Item "$Repo\config.example.toml" $cfgFile }
 $c = [System.IO.File]::ReadAllText($cfgFile, [System.Text.Encoding]::UTF8)
 $unused = @()
-if (-not $useHue)  { $unused += 'hue_lights', 'hue_set', 'hue_light_list', 'hue_all_set' }
+if (-not $useHue)  { $unused += 'hue', 'hue_lights', 'hue_set', 'hue_light_list', 'hue_all_set', 'hue_light' }
 if (-not $useTado) { $unused += 'tado_heating' }
 if (-not $useSonos) { $unused += 'sonos_control' }
 if (-not $WantOxxify) { $unused += 'oxxify_vent' }
+# v1.64: one "hue" tool instead of five; a settings file from an older version still lists the old names
+if ($useHue -and $c -notmatch '"hue"' -and $c -match '"hue_lights"') { $c = $c -replace '"hue_lights"', '"hue"'; $unused += 'hue_set', 'hue_light_list', 'hue_all_set', 'hue_light' }
 [System.IO.File]::WriteAllText($cfgFile, (Get-TomlWithoutListItem $c $unused), $Utf8)
 Write-Host "Settings file: $cfgFile (analytics are OFF in it)" -ForegroundColor Green
 # Where the AI runs. "cloud" is the engine in src\openjarvis\engine\cloud.py (OpenAI, Anthropic, Google and more);
@@ -804,7 +807,17 @@ if (Test-Path (Join-Path $liveDir 'install.ps1')) {
   elseif ((Find-NvidiaSmi) -and ("$(Get-Content (Join-Path $Cfg 'config.toml') -Raw -ErrorAction SilentlyContinue)" -match '(?m)^[ \t]*tts_backend[ \t]*=[ \t]*"none"')) { $useLive = $true; $TtsChoice = 'live' }
   # 2026-12-20: no second question: Kokoro or Chatterbox chosen in step 8 = that voice only, never Qwen on top
 }
-if ($useLive -and (Test-Path $livePy)) { Write-Host "  Live voice already installed, skipped." -ForegroundColor Green }
+if ($useLive -and -not $FromWizard -and -not $WantMood -and (Find-NvidiaSmi)) { $WantMood = Read-YesNo "  Let Jarvis read your mood from your voice and answer in a fitting tone? (2 GB download at the first start, about 0.9 GB graphics memory)" }
+if ($useLive -and (Test-Path $livePy)) {
+  Write-Host "  Live voice already installed, skipped." -ForegroundColor Green
+  # an engine installed before v1.64 has no funasr yet, the package the mood reading needs
+  & $livePy -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('funasr') else 1)"
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "  Adding the mood package (funasr) to the live voice..."
+    uv pip install --python $livePy funasr
+    if ($LASTEXITCODE -ne 0) { Write-JarvisLog "funasr did not install (code $LASTEXITCODE): no mood reading"; Write-Host "  The mood package did not install: Jarvis works without mood reading." -ForegroundColor Yellow }
+  }
+}
 elseif ($useLive -and -not (Find-NvidiaSmi)) {
   Write-Host "  Live voice skipped: it needs an NVIDIA graphics card." -ForegroundColor Yellow
   Write-JarvisLog 'live voice chosen but no NVIDIA graphics card found'
@@ -824,12 +837,14 @@ elseif ($useLive -and -not (Find-NvidiaSmi)) {
 }
 # the HUD speaks with the voice chosen in the wizard: QWEN LIVE only when the live voice was ticked, else the voice of step 8
 # (the HUD's own default is QWEN LIVE whenever the engine answers, which also loaded the Qwen voice next to the chosen one)
-if ($FromWizard -and (Test-Path $livePy)) {
+if (($FromWizard -or $WantMood) -and (Test-Path $livePy)) {
   try {
     $hsFile = Join-Path $Cfg 'hud-settings.json'; $hsObj = [ordered]@{}
     if (Test-Path $hsFile) { $j = [System.IO.File]::ReadAllText($hsFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json; foreach ($p in $j.PSObject.Properties) { $hsObj[$p.Name] = $p.Value } }
-    $hsObj['qv'] = [bool]$useLive
+    if ($FromWizard) { $hsObj['qv'] = [bool]$useLive }
+    if ($useLive -and $WantMood) { $hsObj['qm'] = $true }   # not ticked: an earlier choice in the HUD stays
     [System.IO.File]::WriteAllText($hsFile, ($hsObj | ConvertTo-Json -Compress), $Utf8)
+    if ($useLive -and $WantMood) { Write-Host "  Mood reading: on (HUD settings > MOOD)." -ForegroundColor Green }
     if ($useLive) { Write-Host "  HUD voice engine: QWEN LIVE (switch in the HUD settings, VOICE > ENGINE)." -ForegroundColor Green }
     else { Write-Host "  HUD voice engine: CHATTERBOX / KOKORO as chosen (one voice only)." -ForegroundColor Green }
   } catch { Write-JarvisLog "hud-settings.json not updated: $($_.Exception.Message)" }

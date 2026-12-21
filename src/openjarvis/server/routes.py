@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message, Role, ToolCall
+from openjarvis.prompt.mood_tones import strip_mood_tag
 from openjarvis.server.model_capabilities import is_embed_only_model
 from openjarvis.server.models import (
     ChatCompletionChunk,
@@ -165,6 +166,9 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         agent is not None
         and not request_body.tools
         and (not request_body.stream or bool(getattr(agent, "_tools", None)))
+        # HUD follow-up calls (web/doc fallback) send X-Jarvis-Direct: 1 to skip
+        # the agent's persona + tool specs (~2,700 tokens) they do not need.
+        and request.headers.get("x-jarvis-direct") != "1"
     )
 
     # Inject memory context into messages before dispatching
@@ -185,7 +189,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             query_text = ""
             for m in reversed(request_body.messages):
                 if m.role == "user" and m.content:
-                    query_text = m.content
+                    query_text = strip_mood_tag(m.content)
                     break
 
             if query_text:
@@ -246,7 +250,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     query_text_for_complexity = ""
     for m in reversed(request_body.messages):
         if m.role == "user" and m.content:
-            query_text_for_complexity = m.content
+            query_text_for_complexity = strip_mood_tag(m.content)
             break
     if query_text_for_complexity:
         try:

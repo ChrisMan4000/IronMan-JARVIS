@@ -49,13 +49,8 @@ class HueLightListTool(BaseTool):
         return ToolSpec(
             name=TOOL_NAME,
             description=(
-                "Use this ONLY for one individual light or lamp, never when the user"
-                " asks about rooms or says hue_lights. Read-only. Lists every single"
-                " Philips Hue light one by one"
-                " with its id, name, on or off, whether it is reachable and"
-                " its brightness in percent. Use it when the user asks about"
-                " an individual light or lamp, or wants every light listed."
-                " It cannot change anything."
+                "Read-only. Lists every single Hue lamp: id, name, on or off,"
+                " reachable, brightness. Only for individual lamps, not rooms."
             ),
             parameters={"type": "object", "properties": {}},
             category="smart-home",

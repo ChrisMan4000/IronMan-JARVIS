@@ -29,11 +29,8 @@ class HueSetTool(BaseTool):
         return ToolSpec(
             name=TOOL_NAME,
             description=(
-                "ALWAYS call this tool when the user asks to switch a Philips"
-                " Hue room on or off (turn off kitchen, lights on in the"
-                " office). It acts immediately and reads the state back."
-                " Never say the lights were switched unless this tool"
-                " returned a result. Report exactly what it returns."
+                "Switch one Philips Hue room on or off. Reads the state back."
+                " Report exactly what it returns."
             ),
             parameters={
                 "type": "object",

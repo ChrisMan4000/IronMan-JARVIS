@@ -39,13 +39,9 @@ class HueAllSetTool(BaseTool):
         return ToolSpec(
             name=TOOL_NAME,
             description=(
-                "ALWAYS call this tool when the user asks to switch ALL"
-                " Philips Hue lights, every room or the whole house on or off"
-                " (all lights off, everything off). It switches every room,"
-                " checks every light and reports per room. Never say all"
-                " lights are switched unless this tool returned a result."
-                " Report exactly what it returns, including rooms that could"
-                " not be confirmed because their lights are unreachable."
+                "Switch ALL Philips Hue lights (every room, whole house) on or off."
+                " Report exactly what it returns, including rooms that could not be"
+                " confirmed."
             ),
             parameters={
                 "type": "object",

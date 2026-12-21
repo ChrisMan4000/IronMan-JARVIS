@@ -163,16 +163,11 @@ class TadoHeatingTool(BaseTool):
         return ToolSpec(
             name=TOOL_NAME,
             description=(
-                "ALWAYS call this tool when the user asks about or wants to"
-                " change the Tado radiators, heating or room temperature."
-                " Never say the heating was changed unless this tool"
-                " returned a result. Actions: status (all zones, no room"
-                " needed), set (room + temperature 5 to 25 C, stays until"
-                " resume), boost (room, heats to 25 C for 30 minutes, then"
-                " returns to the schedule; optional temperature and"
-                " minutes), off (room heating off), resume (room back to its"
-                " schedule). Zones: Living Room, Temp Sensor, Kitchen,"
-                " Bathroom. Pass only the zone name as room."
+                "Tado heating. Actions: status (all zones), set (room + temperature"
+                " 5-25 C, stays until resume), boost (room, 25 C for 30 min;"
+                " optional temperature, minutes), off (room), resume (room back to"
+                " schedule). Zones: Living Room, Temp Sensor, Kitchen, Bathroom."
+                " Pass only the zone name as room."
             ),
             parameters={
                 "type": "object",

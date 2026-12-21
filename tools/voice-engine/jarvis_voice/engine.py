@@ -19,6 +19,17 @@ import numpy as np
 from .chunker import Chunker, clean
 from .speakable import expand
 
+
+def _system_prompt(voice_rules):
+    """One personality for HUD and voice: ~/.openjarvis/SOUL.md first, then the voice-only rules."""
+    from pathlib import Path
+    try:
+        soul = (Path.home() / ".openjarvis" / "SOUL.md").read_text(encoding="utf-8")
+        soul = "\n".join(l for l in soul.splitlines() if not l.startswith("# ")).strip()
+    except OSError:
+        soul = ""
+    return (soul + "\n\n" + voice_rules).strip() if soul else voice_rules
+
 FRAME_MS = 32
 
 
@@ -45,7 +56,7 @@ class Engine:
         self.thr, self.barge_thr = v["threshold"], v["barge_in_threshold"]
         self.barge_ms, self.end_ms = v["barge_in_min_ms"], v["end_silence_ms"]
         self.min_ms, self.echo_ratio = v["min_utterance_ms"], v.get("echo_ratio", 0)
-        self.history = [{"role": "system", "content": cfg["llm"]["system_prompt"]}]
+        self.history = [{"role": "system", "content": _system_prompt(cfg["llm"]["system_prompt"])}]
         self.stop_words = [w.lower() for w in cfg.get("stop_words", ["thanks", "thank you", "danke", "stop", "stopp"])]
         self.gen = 0
         self.task = None
@@ -196,6 +207,11 @@ class Engine:
         if await self._voice_command(gen, text, lang):
             return
         self.history.append({"role": "user", "content": text})
+        keep = self.cfg["llm"].get("max_history", 20)   # trim: system prompt + last N messages (saves tokens, stays under ctx 8192)
+        if len(self.history) > keep + 1:
+            del self.history[1:len(self.history) - keep]
+            while len(self.history) > 2 and self.history[1]["role"] != "user":
+                del self.history[1]   # history must start with a user message
         await self._respond(gen, lang, st)
 
     async def _voice_command(self, gen, text, lang):

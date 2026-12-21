@@ -5,7 +5,8 @@ Barge-in, echo check and stop words run here.
 
 HUD -> engine: {"type":"on"} {"type":"off"} {"type":"say","id":1,"text":"..","lang":"de"} {"type":"stop"}
                {"type":"settings", ...see apply_settings}
-engine -> HUD: {"type":"state","state":"listening|speaking|thinking|idle"} {"type":"heard","text","lang"}
+engine -> HUD: {"type":"state","state":"listening|speaking|thinking|idle"} {"type":"heard","text","lang","mood":{"mood","score"} if heard}
+               {"type":"mood_status","status":"off|loading|ready|error","msg"}
                {"type":"said","id","interrupted"} {"type":"barge"} {"type":"stopword"} {"type":"lvl","mic","out"}
                {"type":"voice","voice","ok","msg"} {"type":"hello","voices":[..],"settings":{..}}
 Phone page (through tools/gateway.py): /phone, same messages plus sound: 16 kHz 16-bit from its microphone, 24 kHz 16-bit to its speaker,
@@ -23,6 +24,7 @@ import numpy as np
 from . import config
 from .chunker import Chunker
 from .engine import Engine, State
+from .mood import Mood, decode
 
 HUD_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")   # only the HUD page may upload (same list as tools/helper_http.py)
 MAX_UPLOAD = 40_000_000
@@ -67,18 +69,28 @@ def all_voices(cfg):
     return vs
 
 
+def next_voice(st, now, asked, style_changed):
+    """Voice to load, or None. st["voice"] = the one asked for last: it may still be loading while the next setting arrives.
+    2026-12-21: AIDEN, then STYLE = NEUTRAL a moment later loaded the old voice again."""
+    cur = st.get("voice") or now
+    want = asked or cur
+    return want if want != cur or style_changed else None
+
+
 def log(*a):
     """With time, written at once (stdout goes to ~/.openjarvis/logs/qwen-voice-8767.out.log)."""
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
 class HudEngine(Engine):
-    def __init__(self, cfg, mic, player, vad, stt, tts, pool, send):
+    def __init__(self, cfg, mic, player, vad, stt, tts, pool, send, mood=None):
         super().__init__(cfg, mic, player, vad, stt, None, tts, log=log, tts_pool=pool)
         self.send = send
         self.listening = False
         self.say_id = None
         self._lvl_t = 0.0
+        self.mood = mood
+        self._barge_audio = None      # what was said over Jarvis: Whisper has read it already, the mood reader has not
 
     @Engine.state.setter
     def state(self, s):
@@ -105,10 +117,28 @@ class HudEngine(Engine):
         await super().interrupt()
         self.send({"type": "barge"})
 
+    async def _check_barge(self, audio):
+        self._barge_audio = audio
+        await super()._check_barge(audio)
+
+    async def _read_mood(self, audio):
+        """Never in the way of the question: no mood on any problem."""
+        if audio is None or self.mood is None or self.mood.model is None:
+            return None
+        try:
+            return await asyncio.to_thread(self.mood.read, audio, (self.end_ms - 100) / 1000)
+        except Exception as ex:
+            self.log("mood error:", repr(ex))
+            return None
+
     async def _turn(self, gen, audio, text, lang=None):
+        mood = None
+        barge, self._barge_audio = self._barge_audio, None
         if audio is not None:
             self.state = State.PROCESSING
-            text, lang = await asyncio.to_thread(self.stt.transcribe, audio)
+            (text, lang), mood = await asyncio.gather(asyncio.to_thread(self.stt.transcribe, audio), self._read_mood(audio))
+        else:
+            mood = await self._read_mood(barge)
         text = (text or "").strip()
         if gen != self.gen:
             return
@@ -120,11 +150,12 @@ class HudEngine(Engine):
         if low in self.stop_words:
             self.send({"type": "stopword", "text": text})
             return
-        self.send({"type": "heard", "text": text, "lang": lang or "en"})
+        self.send({"type": "heard", "text": text, "lang": lang or "en"} | ({"mood": mood} if mood else {}))
 
-    def say(self, sid, text, lang):
+    def say(self, sid, text, lang, mood_style=""):
         self.gen += 1
         self.player.stop(self.gen)
+        self.tts.mood_style = mood_style      # built-in characters only, see tts.py
         self.task = asyncio.create_task(self._say(self.gen, sid, text, lang or "en"))
 
     async def _say(self, gen, sid, text, lang):
@@ -171,6 +202,7 @@ def main():
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
     clients = set()
     st = {"engine": None, "status": "loading", "settings": {}}
+    mood = Mood()
     phones = set()      # one send function per connected phone
     loop_ref = {}
 
@@ -187,6 +219,21 @@ def main():
     def hello(e):
         return {"type": "hello", "status": st["status"], "voices": voice_list(e) if e else [],
                 "voice": e.tts.voice if e else None, "styles": list(STYLES) + ["custom"], "settings": st["settings"]}
+
+    def mood_status():
+        return {"type": "mood_status", "status": mood.status, "msg": mood.msg}
+
+    async def switch_mood(on):
+        if on == mood.wanted and mood.status != "error":
+            return
+        mood.wanted = on
+        if on:
+            notify({"type": "mood_status", "status": "loading", "msg": ""})
+            await asyncio.to_thread(mood.prepare)      # can be a long download: not in the voice thread
+        eng = st["engine"]
+        await asyncio.get_running_loop().run_in_executor(eng.tts_pool, mood.switch, mood.wanted)
+        log("mood:", mood.status, mood.msg)
+        notify(mood_status())
 
     def voice_list(eng):
         return [{"id": k, "label": v["label"], "desc": v["desc"], "kind": v["kind"]} for k, v in eng.tts.voices.items()]
@@ -206,14 +253,17 @@ def main():
             v.barge_ms = int(s["barge_ms"])
         if "stop_words" in s:
             v.stop_words = [w.strip().lower() for w in str(s["stop_words"]).split(",") if w.strip()]
+        if "mood" in s:
+            asyncio.create_task(switch_mood(bool(s["mood"])))
         style_changed = False
         if "style" in s or "style_text" in s:
             key = st["settings"].get("style", "neutral")
             new = st["settings"].get("style_text", "") if key == "custom" else STYLES.get(key, "")
             style_changed = new != t.style
             t.style = new
-        want = s.get("voice") or (t.voice if style_changed else None)
-        if want and want in t.voices and (want != t.voice or style_changed):
+        want = next_voice(st, t.voice, s.get("voice"), style_changed)
+        if want and want in t.voices:
+            st["voice"] = want
             vv = t.voices[want]
             if vv["kind"] == "clone" and not vv.get("ref_text"):      # learn what the clip says (better clone)
                 import soundfile as sf
@@ -230,6 +280,7 @@ def main():
                 await asyncio.get_running_loop().run_in_executor(eng.tts_pool, t.set_voice, want)
                 notify({"type": "voice", "voice": t.voice, "ok": True, "msg": "ready"})
             except Exception as e:
+                st["voice"] = t.voice
                 notify({"type": "voice", "voice": t.voice, "ok": False, "msg": str(e)[:200]})
 
     async def boot():
@@ -252,7 +303,7 @@ def main():
         stt, vad = Whisper(cfg["stt"]), Silero()
         player = Player(cfg["audio"]["output_device"], aec=aec)
         mic = Mic(cfg["audio"]["input_device"], aec=aec)
-        eng = HudEngine(cfg, mic, player, vad, stt, tts, pool, send)
+        eng = HudEngine(cfg, mic, player, vad, stt, tts, pool, send, mood)
         st["engine"], st["status"] = eng, "ready"
         mic.start(loop)
         send({"type": "hello", "voices": voice_list(eng), "voice": tts.voice, "styles": list(STYLES) + ["custom"], "settings": st["settings"]})
@@ -297,10 +348,31 @@ def main():
         notify({"type": "voices", "voices": voice_list(e)})
         return {"ok": True, "id": vid, "label": w.stem.upper()[:22], "file": w.name}
 
+    @app.post("/mood")
+    async def mood_of_clip(request: Request):
+        """Chatterbox voice: the browser recorded the clip (webm), only the mood is wanted."""
+        if request.headers.get("origin") not in HUD_ORIGINS:
+            return JSONResponse({"msg": "refused: not from the HUD"}, status_code=403)
+        body = bytearray()
+        async for part in request.stream():
+            body += part
+            if len(body) > 8_000_000:
+                return JSONResponse({"msg": "clip too big"}, status_code=413)
+
+        def work():
+            return mood.read(decode(bytes(body)))
+        try:
+            return await asyncio.to_thread(work) or {"mood": None}
+        except Exception as ex:
+            log("mood error:", repr(ex))
+            return JSONResponse({"msg": "cannot read this clip"}, status_code=422)
+
     @app.get("/status")
     async def status():
         e = st["engine"]
-        return {"status": st["status"], "voice": e.tts.voice if e else None}
+        import torch      # voice + mood live in torch; Whisper has its own memory (the rest of this program)
+        used = round(torch.cuda.memory_reserved() / 1048576) if e and torch.cuda.is_available() else 0
+        return {"status": st["status"], "voice": e.tts.voice if e else None, "mood": mood.status, "mood_mb": mood.mb, "torch_mb": used}
 
     async def command(e, m):
         k = m.get("type")
@@ -313,7 +385,7 @@ def main():
             await e.interrupt() if e.responding() else None
             e.send({"type": "state", "state": "idle"})
         elif k == "say":
-            e.say(m.get("id"), m.get("text", ""), m.get("lang"))
+            e.say(m.get("id"), m.get("text", ""), m.get("lang"), str(m.get("mood_style") or "")[:200])
         elif k == "stop":
             await e.interrupt()
         elif k == "settings":
@@ -339,10 +411,11 @@ def main():
                 await (ws.send_bytes(m) if isinstance(m, bytes) else ws.send_text(json.dumps(m)))
 
         mic, player = PhoneMic(), PhonePlayer(emit)
-        p = HudEngine(cfg, mic, player, await asyncio.to_thread(Silero), e.stt, e.tts, e.tts_pool, emit)
+        p = HudEngine(cfg, mic, player, await asyncio.to_thread(Silero), e.stt, e.tts, e.tts_pool, emit, mood)
         await ws.accept()
         log("phone connected")
         emit(hello(e))
+        emit(mood_status())
         phones.add(emit)
         tasks = [asyncio.create_task(c) for c in (sender(), player.pump(), p.run())]
         try:
@@ -369,6 +442,7 @@ def main():
         clients.add(ws)
         e = st["engine"]
         await ws.send_text(json.dumps(hello(e)))
+        await ws.send_text(json.dumps(mood_status()))
         try:
             while True:
                 m = json.loads(await ws.receive_text())

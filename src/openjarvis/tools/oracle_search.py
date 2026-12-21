@@ -85,13 +85,10 @@ class OracleSearchTool(BaseTool):
         return ToolSpec(
             name=TOOL_NAME,
             description=(
-                "Search the user's private ORACLE document library (thousands of"
-                " reports, papers and books) by meaning. Use it when the question"
-                " may be answered by the user's own documents. Returns the best"
-                " matching passages with their file names. To COUNT how many documents"
-                " mention a word, use mode keyword. Keyword mode returns only counts,"
-                " never content: do not use it to answer questions about what the"
-                " documents say, use the default semantic mode for that."
+                "Search the user's private ORACLE document library by meaning."
+                " Returns the best passages with file names. mode keyword only"
+                " counts documents and passages that contain an exact word: use it"
+                " ONLY for how many questions."
             ),
             parameters={
                 "type": "object",

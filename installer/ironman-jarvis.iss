@@ -6,7 +6,7 @@
 ; Works with Inno Setup 6 (no callbacks used). Colors in the code are BGR: $FFD319 = HUD cyan #19d3ff, $3D9AFF = HUD orange #ff9a3d.
 [Setup]
 AppName=IronMan J.A.R.V.I.S.
-AppVersion=1.63
+AppVersion=1.64
 AppPublisher=ChrisMan4000
 AppPublisherURL=https://github.com/ChrisMan4000/IronMan-JARVIS
 ; Windows Settings > Apps searches the plain text of this name. "J.A.R.V.I.S." with dots does NOT
@@ -93,7 +93,7 @@ begin
 end;
 
 var
-  HuePage, TadoPage, SonosPage, WakePage, ModelPage, VoicePage, TtsPage, RagPage, KeyPage, CityPage: TWizardPage;
+  HuePage, TadoPage, SonosPage, WakePage, ModelPage, VoicePage, TtsPage, MoodPage, RagPage, KeyPage, CityPage: TWizardPage;
   EnginePage, ApiPage, SmartHomePage, OxxifyPage, OpenPage: TWizardPage;
   RbEngineLocal, RbEngineApi: TNewRadioButton;
   RbApiAnthropic, RbApiOpenAI, RbApiGoogle, RbApiOther: TNewRadioButton;
@@ -104,7 +104,7 @@ var
   WsEngineEdit: TNewEdit;
   ClipBtn, RagDocsBtn, RagIndexBtn: TNewButton;
   TadoNewBtn, TadoSkipBtn: TNewButton;
-  HueCheck, TadoCheck, SonosCheck, WakeCheck, RagCheck, VoiceCheck: TNewCheckBox;
+  HueCheck, TadoCheck, SonosCheck, WakeCheck, RagCheck, VoiceCheck, MoodCheck: TNewCheckBox;
   HueIpEdit, SonosIpEdit, KeyEdit, CityEdit, RagDocsEdit, RagIndexEdit: TNewEdit;
   RbExist, RbT1, RbT2, RbT3, RbSkip, VoiceRbKokoro, VoiceRbChatterbox, VoiceRbLive: TNewRadioButton;
   ModelCombo, WhisperCombo, CbCombo: TNewComboBox;
@@ -669,8 +669,16 @@ begin
   VoiceRbLive := AddRadio(TtsPage, Y, K3Text);
   VoiceRbLive.OnClick := @ModelRadioClick;
 
+  { mood reading: part of the live voice engine, so this page only shows with the Qwen live voice (ShouldSkipPage) }
+  MoodPage := NewPage(TtsPage.ID, 'Mood (optional)', 'Jarvis hears how you feel and answers in a fitting tone.');
+  Y := 0;
+  AddText(MoodPage, Y, 'Listens to the sound of your voice with the open emotion2vec+ model: angry, happy, sad, surprised and more, in any language. Jarvis then answers calmer, warmer or livelier. It all runs on your PC. The model is a 2 GB download at the first start and uses about 0.9 GB of graphics memory. It can be wrong: a frightened voice often sounds sad to it.', CText, False);
+  AddLink(MoodPage, Y, 'emotion2vec+', 'https://huggingface.co/emotion2vec/emotion2vec_plus_large');
+  MoodCheck := AddCheck(MoodPage, Y, 'Let Jarvis read my mood');
+  AddText(MoodPage, Y, 'You can switch it on or off later and change the tone for each mood: HUD settings (gear, top left) > MOOD.', CText, False);
+
   { wake word }
-  WakePage := NewPage(TtsPage.ID, 'Wake word (optional)', 'Say "Hey Jarvis" to start talking.');
+  WakePage := NewPage(MoodPage.ID, 'Wake word (optional)', 'Say "Hey Jarvis" to start talking.');
   Y := 0;
   AddText(WakePage, Y, 'Listens for "Hey Jarvis" with the open-source openWakeWord. It needs its own Python environment and a few hundred MB, a few minutes of setup. Without it you click the ring or press F6.', CText, False);
   AddLink(WakePage, Y, 'openWakeWord', 'https://github.com/dscripka/openWakeWord');
@@ -1067,6 +1075,7 @@ begin
   Result := False;
   if PageID = ApiPage.ID then Result := RbEngineLocal.Checked;
   if (PageID = ModelPage.ID) or (PageID = OnlinePage.ID) then Result := RbEngineApi.Checked;
+  if PageID = MoodPage.ID then Result := not VoiceRbLive.Checked;
   if (PageID = HuePage.ID) or (PageID = TadoPage.ID) or (PageID = SonosPage.ID)
      or (PageID = OxxifyPage.ID) or (PageID = OpenPage.ID) then
     Result := not SmartHomeCheck.Checked;
@@ -1190,6 +1199,7 @@ begin
   end
   else if VoiceRbLive.Checked then S := S + Space + 'Voice: Qwen live voice (about 16 GB, can take long)' + NewLine
   else S := S + Space + 'Voice: Kokoro' + NewLine;
+  if VoiceRbLive.Checked and MoodCheck.Checked then S := S + Space + 'Mood reading (2 GB download at the first start)' + NewLine;
   if RagCheck.Checked then S := S + Space + 'Document search (Big RAG)' + NewLine + Space + Space + 'documents: ' + Trim(RagDocsEdit.Text) + NewLine + Space + Space + 'index: ' + Trim(RagIndexEdit.Text) + NewLine;
   if WsEngineName() <> '' then S := S + Space + 'Web search: ' + WsEngineName() + NewLine;
   if Trim(CityEdit.Text) <> '' then S := S + Space + 'City (weather): ' + Trim(CityEdit.Text) + NewLine;
@@ -1278,6 +1288,7 @@ begin
   end
   else if VoiceRbLive.Checked then Opts := Opts + ' -TtsChoice ''live'' -WantLiveVoice'
   else Opts := Opts + ' -TtsChoice ''kokoro''';
+  if VoiceRbLive.Checked and MoodCheck.Checked then Opts := Opts + ' -WantMood';
   CityArg := Trim(CityEdit.Text);
   if CityArg <> '' then
   begin

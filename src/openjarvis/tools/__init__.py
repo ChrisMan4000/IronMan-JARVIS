@@ -62,6 +62,7 @@ _BUILTIN_TOOL_MODULES = (
     "oxxify_vent",
     "sonos_control",
     "hue_light",
+    "hue_control",
 )
 
 for _name in _BUILTIN_TOOL_MODULES:

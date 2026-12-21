@@ -182,8 +182,9 @@ class WebSearchTool(BaseTool):
         return ToolSpec(
             name="web_search",
             description=(
-                "ALWAYS call this tool when the user asks to search the web or asks for facts or news you cannot be sure of. Never answer such a question from your own knowledge without calling it. Search the web for current information."
-                " Returns relevant search results."
+                "ALWAYS call this tool for news, headlines, weather, prices, sports"
+                " or any current facts. Never answer such questions from memory."
+                " Returns web search results with URLs."
             ),
             parameters={
                 "type": "object",

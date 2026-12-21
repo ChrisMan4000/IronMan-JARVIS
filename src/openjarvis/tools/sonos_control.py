@@ -433,17 +433,10 @@ class SonosControlTool(BaseTool):
         return ToolSpec(
             name=TOOL_NAME,
             description=(
-                "ALWAYS call this tool when the user asks to play, pause, skip to"
-                " the next or previous track, change or set the volume, mute or"
-                " unmute the Sonos / sound bar / Arc / TV speaker, asks what is"
-                " playing or how loud it is, asks which favorites exist, wants a"
-                " favorite (radio station, playlist, Spotify or SoundCloud saved in"
-                " Sonos) started, or wants the TV sound. Actions: status, play,"
-                " pause, next, previous, volume (needs value 0-100), volume_up,"
-                " volume_down, mute, unmute, favorites (list the names),"
-                " play_favorite (needs name, for example FluxFM), tv (switch to TV"
-                " sound). Never say the sound bar was changed unless this tool"
-                " returned a result; report only what it returned."
+                "Sonos sound bar / Arc / TV speaker. Actions: status, play, pause,"
+                " next, previous, volume (value 0-100), volume_up, volume_down,"
+                " mute, unmute, favorites (list names), play_favorite (name, e.g."
+                " FluxFM), tv (TV sound)."
             ),
             parameters={
                 "type": "object",

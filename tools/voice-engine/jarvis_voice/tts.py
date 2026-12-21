@@ -107,6 +107,7 @@ class FastTTS:
         self.lock = threading.Lock()
         self.chunk = int(cfg.get("chunk_size", 8))
         self.style = ""            # e.g. "Speak in a very dramatic, theatrical way."
+        self.mood_style = ""       # per answer, from the HUD (VOICE FOLLOWS); a chosen style wins
         self.temperature = 0.9
         # clones of your clips: 0.7 keeps one voice from sentence to sentence (measured 2026-12-17 on 18 sentences:
         # pitch spread between sentences 46 Hz at 0.9, 25 Hz at 0.7 with a clean single-take clip)
@@ -167,7 +168,7 @@ class FastTTS:
                     text=text, instruct=v["instruct"] + " " + self.style, language=language,
                     chunk_size=self.chunk, temperature=self.temperature)
             elif v["kind"] == "custom":
-                ins = " ".join(x for x in (v.get("instruct"), self.style) if x) or None
+                ins = " ".join(x for x in (v.get("instruct"), self.style or self.mood_style) if x) or None
                 gen = self._model("custom").generate_custom_voice_streaming(
                     text=text, speaker=v["speaker"], language=language, instruct=ins,
                     chunk_size=self.chunk, temperature=self.temperature)

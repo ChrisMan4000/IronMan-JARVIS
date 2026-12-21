@@ -51,12 +51,8 @@ class HueLightsTool(BaseTool):
         return ToolSpec(
             name=TOOL_NAME,
             description=(
-                "ALWAYS call this tool, never hue_light_list, when the user asks"
-                " about rooms, says hue_lights, or asks which rooms or lights are"
-                " on or off. Read-only. Lists the user's Philips Hue rooms and"
-                " whether"
-                " their lights are on or off. Use it for questions like"
-                " 'which lights are on?'. It cannot change anything."
+                "Read-only. Lists the Philips Hue rooms and whether their lights"
+                " are on or off."
             ),
             parameters={"type": "object", "properties": {}},
             category="smart-home",

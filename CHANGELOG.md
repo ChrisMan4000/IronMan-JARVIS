@@ -8,6 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### IronMan J.A.R.V.I.S. HUD v1.64 (2026-12-21)
+
+- **Added:** mood reading (optional, with the Qwen live voice). The open model
+  emotion2vec+ large hears nine moods in the sound of your voice and Jarvis
+  answers in a fitting tone. HUD settings > MOOD: on/off, minimum certainty,
+  tone per mood (kept in `SOUL.md`), voice follows the mood (RYAN and AIDEN).
+  The chat shows the mood and the reply style.
+- **Added:** the installer has a page for mood reading (`-WantMood`); a rerun
+  adds the missing package to a live voice that is already installed.
+- **Changed:** the Jarvis Services window is one box in the HUD colors, with
+  the graphics memory of every program and a bar for the whole card.
+- **Changed:** with the live voice, the server no longer loads a second Whisper
+  at the start (about 4 GB less graphics memory with large-v3).
+- **Changed:** one `hue` tool instead of five, and shorter tool texts, so each
+  question needs fewer tokens. News questions go to web search. The live voice
+  engine uses the personality in `SOUL.md`.
+- **Fixed:** a new voice was sometimes replaced by the old one when a second
+  setting arrived while it was still loading.
+
 ### IronMan J.A.R.V.I.S. HUD v1.63 (2026-12-20)
 
 - **Added:** the voice says short forms, percent, money and units as words, in

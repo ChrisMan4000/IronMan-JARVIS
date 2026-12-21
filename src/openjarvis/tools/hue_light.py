@@ -196,12 +196,10 @@ class HueLightTool(BaseTool):
         return ToolSpec(
             name=TOOL_NAME,
             description=(
-                "Control ONE single Philips Hue lamp (not a whole room): switch it"
-                " on or off, set brightness 1-100, a colour (red, orange, yellow,"
-                " green, cyan, blue, purple, pink, white, warm or #rrggbb; colour"
-                " lamps only) or a white temperature in kelvin (2000-6500). Give the"
-                " lamp name from hue_light_list; add the room if the "
-                "name is not unique. Reports what the lamp reads back."
+                "Control ONE Hue lamp (not a room): state on/off, brightness 1-100,"
+                " color (name or #rrggbb, colour lamps only) or kelvin 2000-6500."
+                " Lamp name from hue_light_list; add room if the name is not"
+                " unique."
             ),
             parameters={
                 "type": "object",

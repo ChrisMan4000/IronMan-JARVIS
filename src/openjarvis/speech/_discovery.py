@@ -52,6 +52,16 @@ def _create_backend(
         return None
 
 
+def loads_on_first_use(config: "JarvisConfig") -> bool:
+    """True when the live voice engine does the listening (``tts_backend = "none"``).
+
+    It has its own Whisper, so the server's copy (about 4 GB of GPU memory) is
+    only a stand-in: load it with the first recording, not at the start.
+    """
+    speech = getattr(config, "speech", None)
+    return getattr(speech, "tts_backend", None) == "none"
+
+
 def get_speech_backend(config: "JarvisConfig") -> Optional["SpeechBackend"]:
     """Resolve the speech backend from config.
 
@@ -67,6 +77,8 @@ def get_speech_backend(config: "JarvisConfig") -> Optional["SpeechBackend"]:
         backend = _create_backend(backend_key, config)
         if backend is None:
             return None
+        if backend_key == "faster-whisper" and loads_on_first_use(config):
+            return backend  # health() would load the model
         try:
             return backend if backend.health() else None
         except Exception:

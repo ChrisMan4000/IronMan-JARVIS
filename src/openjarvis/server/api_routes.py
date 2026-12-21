@@ -1055,8 +1055,12 @@ async def speech_health(request: Request):
     backend = getattr(request.app.state, "speech_backend", None)
     if backend is None:
         return {"available": False, "reason": "No speech backend configured"}
+    from openjarvis.speech._discovery import loads_on_first_use
+
+    config = getattr(request.app.state, "config", None)
+    waiting = getattr(backend, "_model", True) is None and loads_on_first_use(config)
     try:
-        available = backend.health()
+        available = waiting or backend.health()  # health() loads the model
         reason = None
     except Exception as exc:
         logger.exception("Speech health check failed")
@@ -1306,6 +1310,57 @@ async def save_hud_settings(request: Request):
     tmp.write_text(json.dumps(clean, indent=1), encoding="utf-8")
     os.replace(tmp, f)
     return {"ok": True, "saved": len(clean)}
+
+
+def _soul_path(request: Request):
+    from pathlib import Path
+
+    config = getattr(request.app.state, "config", None)
+    if config is None:
+        from openjarvis.core.config import load_config
+
+        config = load_config()
+    return Path(config.memory_files.soul_path).expanduser()
+
+
+@speech_router.get("/mood-tones")
+async def get_mood_tones(request: Request):
+    """Tone per mood, as written in SOUL.md (saved: the rules are in the file)."""
+    from openjarvis.prompt.mood_tones import DEFAULT_TONES, parse_tones
+
+    try:
+        soul = _soul_path(request).read_text(encoding="utf-8")
+    except OSError:
+        soul = ""
+    found = parse_tones(soul)
+    return {"tones": {**DEFAULT_TONES, **found}, "saved": bool(found)}
+
+
+@speech_router.post("/mood-tones")
+async def save_mood_tones(request: Request):
+    """Write tones into SOUL.md ({"tones": {mood: text}}, null = defaults)."""
+    from openjarvis.prompt.mood_tones import DEFAULT_TONES, write_tones
+
+    # A JSON content type cannot be sent by another website without a CORS check.
+    if "application/json" not in request.headers.get("content-type", ""):
+        raise HTTPException(status_code=415, detail="JSON only")
+    raw = await request.body()
+    if len(raw) > 5000:
+        raise HTTPException(status_code=413, detail="Tones too large")
+    try:
+        tones = json.loads(raw)["tones"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail="Bad JSON") from exc
+    if tones is None:
+        tones = DEFAULT_TONES
+    if not isinstance(tones, dict) or not set(tones) <= set(DEFAULT_TONES):
+        raise HTTPException(status_code=400, detail="Unknown mood")
+    saved = write_tones(_soul_path(request), tones)
+    agent = getattr(request.app.state, "agent", None)
+    builder = getattr(agent, "_prompt_builder", None)
+    if builder is not None:
+        builder.reload()
+    return {"ok": True, "tones": saved}
 
 
 @speech_router.get("/voices")

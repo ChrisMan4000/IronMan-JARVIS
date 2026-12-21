@@ -19,15 +19,10 @@ default_agent = "simple"      # start-jarvis.ps1 starts the server with --agent 
 enabled = [
   "web_search",
   "oracle_search",  # document search: needs the LM Studio plugin Big RAG (installer Step 6c, README)
-  "rss_news",
-  "hue_lights",
-  "hue_set",
-  "hue_light_list",
-  "hue_all_set",
+  "hue",
   "tado_heating",
   "oxxify_vent",
   "sonos_control",
-  "hue_light",
 ]
 
 [tools.mcp]

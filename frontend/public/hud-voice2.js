@@ -24,12 +24,13 @@
   function engineSettings(withVoice) {
     const s = SENS[S.qv_sens] || SENS.MED;
     const o = { style: S.qv_style, style_text: S.qv_style_text, temperature: S.qv_temp, chunk: CH[S.qv_speed] || 8,
-      barge_ms: s[0], echo: s[1], stop_words: S.qv_stop, volume: S.vol ?? 100 };
+      barge_ms: s[0], echo: s[1], stop_words: S.qv_stop, volume: S.vol ?? 100, mood: !!S.qm };
     if (withVoice) o.voice = S.qv_voice;
     return o;
   }
   let lastSent = '', sentVoice = '';
   function pushSettings(withVoice) { if (S.qv_voice !== sentVoice) withVoice = true; if (withVoice) sentVoice = S.qv_voice; const o = engineSettings(withVoice); const j = JSON.stringify(o); if (!withVoice && j === lastSent) return; lastSent = j; tx({ type: 'settings', settings: o }) }
+  window.jvQvPush = () => { if (online) pushSettings(false) }; window.jvQvKind = () => S.qv && online ? (voices.find(v => v.id === S.qv_voice) || {}).kind : null;   // hud-mood.js
   setInterval(() => { if (online) pushSettings(false); status() }, 1000);   // also picks up the saved settings once the server sent them   // e.g. VOICE VOLUME changed in the panel
 
   /* ---- phone: microphone and speaker of this page ---- */
@@ -80,13 +81,14 @@
   function connect() {
     try { ws = new WebSocket(URL_WS) } catch (e) { setTimeout(connect, 3000); return }
     ws.onopen = () => { online = true; try { localStorage.setItem('jvQvSeen', '1') } catch (e) { } status() };
-    ws.onclose = () => { online = false; ws = null; status(); const open = [...waits.values()]; waits.clear(); open.forEach(w => w(true)); toNode('flush'); setTimeout(connect, REMOTE ? 1500 : 3000) };
+    ws.onclose = () => { online = false; ws = null; if (window.jvMoodMsg) window.jvMoodMsg({ status: 'offline' }); status(); const open = [...waits.values()]; waits.clear(); open.forEach(w => w(true)); toNode('flush'); setTimeout(connect, REMOTE ? 1500 : 3000) };
     ws.onerror = () => { };
     ws.binaryType = 'arraybuffer';
     ws.onmessage = ev => { if (typeof ev.data !== 'string') { if (active()) toNode(ev.data); return } let m; try { m = JSON.parse(ev.data) } catch (e) { return } on_(m) };
   }
   function on_(m) {
     if (m.type === 'lvl') { lvlM = m.mic; lvlO = m.out; return }
+    if (m.type === 'mood_status') { if (window.jvMoodMsg) window.jvMoodMsg(m); return }
     if (m.type === 'hello') { if (m.voices && m.voices.length) voices = m.voices; styles = m.styles || styles; fillVoices(); lastSent = ''; sentVoice = ''; pushSettings(true); if (S.qv && on) { if (!REMOTE) tx({ type: 'on' }); else if (micSrc) window.listen() } status(); return }
     if (m.type === 'flush' || m.type === 'pause' || m.type === 'play') { toNode(m.type); return }
     if (m.type === 'voices') { voices = m.voices || voices; fillVoices(); status(); return }
@@ -95,12 +97,12 @@
     if (m.type === 'said') { const w = waits.get(m.id); if (w) { waits.delete(m.id); w(m.interrupted) } return }
     if (m.type === 'state') { if (!on) return; if (m.state === 'speaking') state = 'speaking'; else if (m.state === 'thinking' && !busy) state = 'thinking'; else if (m.state === 'listening' && !busy) state = 'listening'; return }
     if (m.type === 'stopword') { if (typeof add === 'function') add('sys', '(stopped)'); return }
-    if (m.type === 'heard') { if (!on) return; window.jvAskLang = String(m.lang || '').toLowerCase() || null; window.jvAskT = Date.now(); queue.push(m.text); pump(); return }
+    if (m.type === 'heard') { if (!on) return; window.jvAskLang = String(m.lang || '').toLowerCase() || null; window.jvAskT = Date.now(); queue.push({ text: m.text, mood: m.mood }); pump(); return }
   }
   async function pump() {
     if (busy) return; busy = true;
-    try { while (queue.length && on) { const t = queue.shift(); await runText(t) } }   // runText = the HUD's normal path: shortcuts, tools, chat log, then speak()
-    finally { busy = false; if (on && active()) { state = 'listening' } }
+    try { while (queue.length && on) { const t = queue.shift(); if (window.jvMoodHeard) window.jvMoodHeard(t.mood); await runText(t.text) } }   // runText = the HUD's normal path: shortcuts, tools, chat log, then speak()
+    finally { busy = false; if (window.jvMoodHeard) window.jvMoodHeard(null); if (on && active()) { state = 'listening' } }
   }
   /* the brain animation reads analysers: fake ones fed by the engine's levels */
   const fake = get => ({ frequencyBinCount: 128, fftSize: 256,
@@ -131,7 +133,7 @@
     outAn = pOut || fOut; interrupted = false;
     playing = { stop() { toNode('flush'); tx({ type: 'stop' }) } };
     const done = new Promise(r => { waits.set(id, r); setTimeout(() => { if (waits.delete(id)) r(false) }, 180000) });
-    tx({ type: 'say', id, text: x, lang });
+    tx({ type: 'say', id, text: x, lang, mood_style: window.jvMoodVoice ? window.jvMoodVoice() : '' });
     const intr = await done; playing = null;
     if (intr) { interrupted = true; add('sys', '(interrupted)') }
   };

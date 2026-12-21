@@ -18,8 +18,8 @@ if (-not (Test-Path $py)) { Invoke-Logged { uv venv .venv --python 3.12 }; Test-
 Write-Host '2/4 torch for NVIDIA GPUs (CUDA 12.8)' -ForegroundColor Cyan
 Invoke-Logged { uv pip install --python $py "torch>=2.7" "torchaudio>=2.7" --index-url https://download.pytorch.org/whl/cu128 }
 Test-Step 'Installing torch'
-Write-Host '3/4 Qwen3-TTS, faster-whisper, Silero VAD, audio' -ForegroundColor Cyan
-Invoke-Logged { uv pip install --python $py faster-qwen3-tts "transformers==5.16.1" faster-whisper silero-vad sounddevice soundfile httpx livekit fastapi "uvicorn[standard]" websockets numpy pyttsx3 pytest pytest-asyncio nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*" }
+Write-Host '3/4 Qwen3-TTS, faster-whisper, mood (funasr), Silero VAD, audio' -ForegroundColor Cyan
+Invoke-Logged { uv pip install --python $py faster-qwen3-tts "transformers==5.16.1" faster-whisper funasr silero-vad sounddevice soundfile httpx livekit fastapi "uvicorn[standard]" websockets numpy pyttsx3 pytest pytest-asyncio nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*" }
 Test-Step 'Installing the voice packages'
 Write-Host '4/4 check' -ForegroundColor Cyan
 if (-not (Test-Path $py)) { $m = "No Python environment at $py. Details: $log"; Write-Host $m -ForegroundColor Yellow; Add-Content -LiteralPath $log $m; exit 1 }

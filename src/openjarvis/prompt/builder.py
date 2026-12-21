@@ -64,6 +64,11 @@ class SystemPromptBuilder:
             parts.append(f"\n\n## Previous State\n\n{self._previous_state}")
         return "".join(parts)
 
+    def reload(self) -> None:
+        """Read the persona files again on the next build (they were edited)."""
+        self._frozen_prefix = None
+        self._frozen_sections = None
+
     def current_time_section(self) -> str:
         """The user's time zone and local time, or "" when turned off.
 

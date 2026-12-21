@@ -209,15 +209,10 @@ class OxxifyVentTool(BaseTool):
         return ToolSpec(
             name=TOOL_NAME,
             description=(
-                "ALWAYS call this tool when the user asks about or wants to change the"
-                " ventilation, the ventilator, the fan for fresh air, air exchange, or"
-                " the Oxxify. Never say the ventilation was changed unless this tool"
-                " returned a result. Actions: status (power, speed, mode, room"
-                " humidity, filter), on, off, speed (value 1, 2 or 3), mode (value:"
-                " ventilation, heat recovery or supply air), night (8 hours on speed"
-                " 1), party (4 hours on speed 3), timer_off (ends night or party),"
-                " humidity (value 40 to 80: target room humidity, turns the humidity"
-                " sensor on)."
+                "Oxxify ventilation. Actions: status, on, off, speed (value 1-3),"
+                " mode (value: ventilation, heat recovery or supply air), night (8"
+                " h on speed 1), party (4 h on speed 3), timer_off, humidity (value"
+                " 40-80, target humidity)."
             ),
             parameters={
                 "type": "object",
