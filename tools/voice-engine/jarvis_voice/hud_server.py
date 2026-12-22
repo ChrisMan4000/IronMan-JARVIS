@@ -7,7 +7,8 @@ HUD -> engine: {"type":"on"} {"type":"off"} {"type":"say","id":1,"text":"..","la
                {"type":"settings", ...see apply_settings}
 engine -> HUD: {"type":"state","state":"listening|speaking|thinking|idle"} {"type":"heard","text","lang","mood":{"mood","score"} if heard}
                {"type":"mood_status","status":"off|loading|ready|error","msg"}
-               {"type":"said","id","interrupted"} {"type":"barge"} {"type":"stopword"} {"type":"lvl","mic","out"}
+               {"type":"said","id","interrupted"} {"type":"barge"} {"type":"hearing","on"} {"type":"stopword"} {"type":"lvl","mic","out"}
+               {"type":"spec","src":"mic|out","db":[256 numbers]}   (PC page only: loudness per frequency band, 70 Hz to 9 kHz)
                {"type":"voice","voice","ok","msg"} {"type":"hello","voices":[..],"settings":{..}}
 Phone page (through tools/gateway.py): /phone, same messages plus sound: 16 kHz 16-bit from its microphone, 24 kHz 16-bit to its speaker,
                {"type":"flush"} {"type":"pause"} {"type":"play"}. Every phone gets its own HudEngine; voice and Whisper are shared.
@@ -21,7 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config
+from . import config, wav
+from .audio import MIC_SR
 from .chunker import Chunker
 from .engine import Engine, State
 from .mood import Mood, decode
@@ -118,7 +120,26 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
+SPEC_N, SPEC_LO, SPEC_HI, SPEC_FFT = 256, 70.0, 9000.0, 4096      # same range as frontend/public/hud-terrain.js
+
+
+def spectrum(x, sr):
+    """dB per log-spaced frequency band, same scale as the browser's AnalyserNode (Blackman window, 0 dB = full scale)."""
+    mag = np.abs(np.fft.rfft(x * np.blackman(len(x)), SPEC_FFT)) / len(x)
+    pos = SPEC_LO * (SPEC_HI / SPEC_LO) ** (np.arange(SPEC_N + 1) / (SPEC_N - 1)) * SPEC_FFT / sr      # band edges in FFT bins
+    top = len(mag) - 1
+    out = np.interp(pos[:-1], np.arange(top + 1), mag, right=0.0)
+    for i in np.flatnonzero(np.diff(pos) >= 1.2):
+        if pos[i] <= top:
+            out[i] = mag[int(pos[i]):min(top, int(pos[i + 1])) + 1].max()
+    return [int(v) for v in np.round(20 * np.log10(out + 1e-7))]
+
+
 class HudEngine(Engine):
+    spec = False        # send the spectrum of the one voice that is active (switched on for the PC page)
+    mic_tail = np.zeros(1536, np.float32)
+    hearing = False     # Jarvis is paused because somebody talks over him
+
     def __init__(self, cfg, mic, player, vad, stt, tts, pool, send, mood=None):
         super().__init__(cfg, mic, player, vad, stt, None, tts, log=log, tts_pool=pool)
         self.send = send
@@ -144,10 +165,25 @@ class HudEngine(Engine):
         if now - self._lvl_t > 0.06:
             self._lvl_t = now
             self.send({"type": "lvl", "mic": round(float(np.sqrt(np.mean(frame ** 2))), 4), "out": round(self.player.level, 4)})
+        if self.spec:
+            self.mic_tail = np.concatenate([self.mic_tail, frame])[-1536:]
+            if self.player.busy() and not self.player.paused:
+                self.send({"type": "spec", "src": "out", "db": spectrum(self.player.tail, self.player.sr)})
+            elif self.listening:
+                self.send({"type": "spec", "src": "mic", "db": spectrum(self.mic_tail, MIC_SR)})
         if not self.listening and not self.responding():
             self.in_speech, self.buf = False, []
             return
         await super().on_frame(frame)
+        self._tell_hearing()
+
+    def _tell_hearing(self):
+        """Pause = the HUD shows the microphone at once, not only after Whisper has checked the words."""
+        p = bool(self.player.paused)
+        if p != self.hearing:
+            self.hearing = p
+            if p or self.player.busy():      # not busy = really interrupted: the HUD stays on listening
+                self.send({"type": "hearing", "on": p})
 
     async def interrupt(self):
         await super().interrupt()
@@ -340,6 +376,7 @@ def main():
         player = Player(cfg["audio"]["output_device"], aec=aec)
         mic = Mic(cfg["audio"]["input_device"], aec=aec)
         eng = HudEngine(cfg, mic, player, vad, stt, tts, pool, send, mood)
+        eng.spec = True
         st["engine"], st["status"] = eng, "ready"
         mic.start(loop)
         send({"type": "hello", "voices": voice_list(eng), "voice": tts.voice, "styles": list(STYLES) + ["custom"], "settings": st["settings"]})
@@ -503,6 +540,8 @@ def main():
             clients.discard(ws)
         except Exception:
             clients.discard(ws)
+
+    wav.add_route(app, st, HUD_ORIGINS)      # phone shortcut: an answer as a sound file
 
     uvicorn.run(app, host="127.0.0.1", port=8767, log_level="warning")
 

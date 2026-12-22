@@ -62,6 +62,8 @@ class Player:
     """Queue of PCM pieces, each tagged with a generation id. stop() empties it at once;
     pieces from an old generation are dropped on arrival, so stale audio can never play."""
 
+    tail = np.zeros(4096, np.float32)   # the last samples that went out, for the HUD's spectrogram
+
     def __init__(self, device="", real=True, aec=None):
         self.aec = aec
         self.lock = threading.Lock()
@@ -155,6 +157,7 @@ class Player:
             out *= self.gain
         if self.aec:
             self.aec.feed_far(resample(out, self.sr, MIC_SR))   # tell the echo canceller what we play
+        self.tail = np.concatenate([self.tail, out])[-4096:]
         rms = float(np.sqrt(np.mean(out ** 2)))
         self.level = 0.8 * self.level + 0.2 * rms
         self.out_hist.append((time.monotonic(), rms))

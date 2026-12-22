@@ -18,4 +18,4 @@ Jarvis starts the engine itself (`tools\services.ps1`, log `%USERPROFILE%\.openj
 **Mood (optional):** gear > **MOOD** > READ MY MOOD, or tick it in the installer. emotion2vec+ large reads the sound of your voice next to Whisper (`jarvis_voice/mood.py`; 2 GB download the first time, about 0.9 GB of GPU memory).
 
 ## Files
-`jarvis_voice/hud_server.py` (HUD service, port 8767), `engine.py` (barge-in loop), `tts.py`, `stt.py`, `vad.py`, `aec.py`, `audio.py`; HUD side: `frontend/public/hud-voice2.js`. Settings: `config.toml`. Tests: `.venv\Scripts\python.exe -m pytest tests -q`. Stand-alone test without the HUD: `start.ps1 -Type`.
+`jarvis_voice/hud_server.py` (HUD service, port 8767), `engine.py` (barge-in loop), `tts.py`, `stt.py`, `vad.py`, `aec.py`, `audio.py` (also the frequency bands for the 3D spectrogram), `wav.py` (one spoken question as a WAV file, for a phone widget); HUD side: `frontend/public/hud-voice2.js`, `hud-terrain.js`. Settings: `config.toml`. Tests: `.venv\Scripts\python.exe -m pytest tests -q`. Stand-alone test without the HUD: `start.ps1 -Type`.

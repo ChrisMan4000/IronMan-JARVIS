@@ -5,7 +5,7 @@
    Every part of the HUD saves with jvHudSet(key, value). */
 (function () {
   'use strict';
-  const DEF = { fps: 30, brain: 'HIGH', wear: true, compact: false, intro: true, voice: '', speed: 1, vol: 100,
+  const DEF = { fps: 30, brain: 'HIGH', wear: true, compact: false, intro: true, terrain: true, voice: '', speed: 1, vol: 100,
     exaggeration: 0.5, temperature: 0.6, wake: true, stt_language: 'auto', mic: '', mic_label: '', tokens: false, conf: true,
     reply_language: 'auto', tts_language: 'auto', tts_model: 'v3' };
   const S = window.HUDS = Object.assign({}, DEF, window.HUDS || {});
@@ -130,7 +130,7 @@
 #jvSet input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:3px;background:rgba(60,190,235,.35);outline:none}
 #jvSet input[type=range]::-moz-range-thumb{width:8px;height:16px;background:rgb(60,190,235);border:0;border-radius:0}
 .jvseg{display:flex}.jvseg button{flex:1;padding:4px 0;border:1px solid rgba(60,190,235,.35);background:rgba(0,0,0,.25);color:rgb(60,190,235);font:inherit;font-size:10px;cursor:pointer;margin-left:-1px}.jvseg button.on{background:rgba(60,190,235,.75);color:#02060a}
-.jvtri{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:7px 0}.jvtc{display:flex;align-items:center;gap:8px}.jvtc label{font-size:11px;opacity:.85}.jvtc .val{font-size:10px;opacity:.6;min-width:24px}
+.jvtri .val{display:none}.jvtri label{white-space:nowrap}.jvtri{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 10px;margin:7px 0}.jvtc{display:flex;align-items:center;gap:8px}.jvtc label{font-size:11px;opacity:.85}.jvtc .val{font-size:10px;opacity:.6;min-width:24px}
 .jvtg{width:42px;height:18px;border:1px solid rgba(60,190,235,.35);position:relative;cursor:pointer;justify-self:start;background:rgba(0,0,0,.3)}
 .jvtg:after{content:"";position:absolute;top:3px;left:3px;width:10px;height:10px;background:rgba(60,190,235,.35);transition:.2s}.jvtg.on{border-color:#8fe6b8}.jvtg.on:after{left:27px;background:#8fe6b8}
 #jvSet select,#jvFly select{width:100%;background:#061520;color:rgb(60,190,235);border:1px solid rgba(60,190,235,.35);font:inherit;font-size:10px;padding:3px}
@@ -160,7 +160,7 @@
   const pn = document.createElement('div'); pn.id = 'jvSet'; pn.className = 'jvrug hide';
   pn.innerHTML = '<div class="scr"><div class="jvph"><h1>SYSTEM SETTINGS</h1><small>J.A.R.V.I.S. // CFG</small></div><div class="jvln"></div>' +
     '<div class="jvsec"><h2>DISPLAY</h2>' + row('FRAME RATE', seg('fps', ['30', '60', '120']), 'FPS') + hint('Lower = faster voice replies (less GPU)') +
-    row('BRAIN DETAIL', seg('brain', ['LOW', 'MED', 'HIGH'])) + hint('Applies after reload (F5)') + '<div class="jvtri">' + tc('WORN', 'wear', 'Scratched, worn look') + tc('COMPACT', 'compact', 'Off = automatic by screen shape') + tc('INTRO', 'intro', 'Intro animation at start') + '</div>' + '</div>' +
+    row('BRAIN DETAIL', seg('brain', ['LOW', 'MED', 'HIGH'])) + hint('Applies after reload (F5)') + '<div class="jvtri">' + tc('WORN', 'wear', 'Scratched, worn look') + tc('COMPACT', 'compact', 'Off = automatic by screen shape') + tc('INTRO', 'intro', 'Intro animation at start') + tc('3D AUDIO', 'terrain', 'Audio box: on = 3D spectrogram (needs an NVIDIA card), off = old wave lines') + '</div>' + '</div>' +
     '<div class="jvsec"><h2>VOICE</h2><div id="jvMain"></div><div class="jvv jvrug" id="jvCb"><span style="font-size:15px;opacity:.7">&#9638;</span><div><div class="jvvn">CHATTERBOX</div><div class="jvvd" id="jvCbSub">More voices</div></div><span id="jvCbArr" style="font-size:15px;opacity:.7">&#9656;</span></div>' +
     row('SPEAKING PACE', rng('speed', 70, 130, 'x')) + row('VOICE VOLUME', rng('vol', 0, 100, '%')) + row('EXAGGERATION', rng('exaggeration', 25, 200, 'd')) + hint('Neutral = 0.5, extreme values can be unstable') +
     row('TEMPERATURE', rng('temperature', 5, 150, 'd')) + hint('0.6 = steady (Jarvis default) \u00b7 higher = more varied') + '</div>' +

@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### IronMan J.A.R.V.I.S. HUD v1.66 (2026-12-22)
+
+- **Added:** the audio box is a live 3D spectrogram (needs a graphics card): orange while Jarvis listens to you, blue while he speaks, with a smooth change between the two. Without a graphics card, or with HUD settings > DISPLAY > 3D AUDIO off, the old flat view stays.
+- **Added:** CORE STATUS shows your internet use (download and upload in Mbps) instead of the server delay.
+- **Changed:** the bars in SYSTEM DIAGNOSTICS show how far the last answer is above or below your average.
+- **Fixed:** when you talk over Jarvis, the audio box shows your voice at once.
+- **Fixed:** the trash button also drops an answer that is still on its way, so nothing old goes back to the model.
+- **Added:** the page and voice engine parts for a phone widget (`hud-talk.js`, `wav.py`); they do nothing until such a widget calls them.
+
 ### IronMan J.A.R.V.I.S. HUD v1.65 (2026-12-22)
 
 - HUD settings: the MOOD part is a third as tall: two columns, its status next to the heading, SHOW IN CHAT and VOICE FOLLOWS explain themselves when you point at them, MINIMUM CERTAINTY moved into the TONES, CERTAINTY fold.

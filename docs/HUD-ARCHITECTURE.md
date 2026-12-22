@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. HUD (IronMan-JARVIS) – Technical Architecture
 
-**HUD version:** shown in the browser tab and in the CORE STATUS panel (kept in `frontend/public/hud-version.js`).
+**HUD version:** shown in the bottom right corner of the HUD (kept in `frontend/public/hud-version.js`).
 This document describes the HUD and the programs around it. The general OpenJarvis engine is documented upstream in `docs/architecture/` (overview, engine, agents, memory, security, query flow).
 
 ## 1. In three sentences
@@ -43,6 +43,9 @@ Start order: Services tab (backup watcher, helper, HUD web server, wake word, li
 * `hud-brain.js` - the living vortex brain in the centre (WebGL feedback effect in the style of the Geiss music visualiser: a voice wave, a beating two-lobed core and nerve fibres, pulled inward like a tunnel and pushed outward while Jarvis speaks; 120 steps per second; the intro builds it from single pixels sucked in from the whole screen; replaces the centre ring).
 * World map ("NETWORK TRAFFIC // WORLD"): land from `vendor/world-atlas/land-110m.json` sampled into dots; connections come from the helper (`netstat` → public IPs → offline DB-IP database `tools/dbip.mmdb`); home point from `hud-home.js` (`HOME_CFG`, written by `tools/set-home-city.ps1`).
 * `hud-mood.js` – mood reading: chat line, tag for the question, settings section MOOD.
+* `hud-terrain.js` – 3D spectrogram in the audio box (WebGL height map, only with a real graphics card; switch `terrain` in the settings). One sound at a time: orange = microphone, blue = Jarvis. With the live voice the engine sends ready frequency bands (`spec` messages), otherwise the browser analyses the sound. `hearing` tells the HUD at once that you talk over Jarvis.
+* `hud-talk.js` – only active with `?talk=1` in the address: a tap-to-talk start for a phone widget. The engine side is `wav.py` (route `/wav` on 8767).
+* SYSTEM DIAGNOSTICS bars: last answer against your average (kept in the browser, `jvDiag1`). CORE STATUS: Mbps from the helper.
 * `hud-local.js` – private extension hooks of this PC (not part of the public project). `hud-version.js` – version number.
 * Data in: helper `GET http://127.0.0.1:8765/` (every ~0.8 s), server `/v1` (chat, streaming), weather (Open-Meteo), CO2 (NOAA).
 
@@ -61,6 +64,7 @@ Voice (wake word or F6) → faster-whisper (+ mood, if switched on) → text →
 |---|---|---|
 | v1.00 | 2026-11-06 | first numbered release of the HUD: version shown in tab and CORE STATUS; this document |
 | v1.43 | 2026-11-06 | the number after the dot now counts the iterations (git commits that changed the HUD files; 42 before this one); the private home world page has its own number |
+| v1.66 | 2026-12-22 | 3D voice spectrogram in the audio box (`hud-terrain.js`, engine messages `spec` and `hearing`, switch 3D AUDIO); CORE STATUS shows bandwidth; diagnostics bars = last answer against average; trash button drops answers still on the way; parts for a phone widget (`hud-talk.js`, `wav.py`) |
 | v1.65 | 2026-12-22 | settings: MOOD block in two columns (hints as tooltips, certainty inside the tones fold); X next to VOICE renames/deletes clip voices (`POST /voice` on 8767, `edit_clip` in `hud_server.py`) |
 | v1.64 | 2026-12-21 | mood reading (`hud-mood.js`, `tools/voice-engine/jarvis_voice/mood.py`, emotion2vec+ large): the engine sends the mood with the words, the HUD tags that one question `[mood: sad]`, the rules in `SOUL.md` pick the tone (`src/openjarvis/prompt/mood_tones.py`, `/v1/speech/mood-tones`); installer page Mood; Services box with graphics memory per program; no second Whisper in the server with the live voice |
 | v1.63 | 2026-12-20 | voice says short forms, %, money and units as words (EN + DE) and does not pause after z.B. / e.g. (`speakable.py`, `sayable()`); Qwen chosen = no Chatterbox in settings, no Chatterbox stand-in, console install offers Qwen only |

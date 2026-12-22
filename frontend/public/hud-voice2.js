@@ -88,6 +88,7 @@
   }
   function on_(m) {
     if (m.type === 'lvl') { lvlM = m.mic; lvlO = m.out; return }
+    if (m.type === 'spec') { spec[m.src] = m.db; spec.t = performance.now(); return }   // loudness per frequency band, for the 3D spectrogram (hud-terrain.js)
     if (m.type === 'mood_status') { if (window.jvMoodMsg) window.jvMoodMsg(m); return }
     if (m.type === 'hello') { if (m.voices && m.voices.length) voices = m.voices; styles = m.styles || styles; fillVoices(); lastSent = ''; sentVoice = ''; pushSettings(true); if (S.qv && on) { if (!REMOTE) tx({ type: 'on' }); else if (micSrc) window.listen() } status(); return }
     if (m.type === 'flush' || m.type === 'pause' || m.type === 'play') { toNode(m.type); return }
@@ -96,6 +97,7 @@
     if (!active()) return;
     if (m.type === 'said') { const w = waits.get(m.id); if (w) { waits.delete(m.id); w(m.interrupted) } return }
     if (m.type === 'state') { if (!on) return; if (m.state === 'speaking') state = 'speaking'; else if (m.state === 'thinking' && !busy) state = 'thinking'; else if (m.state === 'listening' && !busy) state = 'listening'; return }
+    if (m.type === 'hearing') { if (on) { if (m.on) state = 'listening'; else if (state === 'listening' && playing) state = 'speaking' } return }   // you talk over Jarvis: show your voice at once, back to his when it was only echo
     if (m.type === 'stopword') { if (typeof add === 'function') add('sys', '(stopped)'); return }
     if (m.type === 'heard') { if (!on) return; window.jvAskLang = String(m.lang || '').toLowerCase() || null; window.jvAskT = Date.now(); queue.push({ text: m.text, mood: m.mood }); pump(); return }
   }
@@ -109,7 +111,8 @@
     getByteFrequencyData(a) { const v = Math.min(1, get() * 9); for (let i = 0; i < a.length; i++) a[i] = Math.min(255, 255 * v * (1 - i / a.length) * (0.75 + 0.5 * Math.random())) },
     getFloatTimeDomainData(a) { const v = Math.min(1, get() * 6); for (let i = 0; i < a.length; i++) a[i] = v * Math.sin(i * 0.3 + performance.now() / 40) * (0.6 + 0.4 * Math.random()) },
     getByteTimeDomainData(a) { const v = Math.min(1, get() * 6); for (let i = 0; i < a.length; i++) a[i] = 128 + 127 * v * Math.sin(i * 0.3 + performance.now() / 40) } });
-  const fMic = fake(() => lvlM), fOut = fake(() => lvlO);
+  const fMic = fake(() => lvlM), fOut = fake(() => lvlO), spec = { mic: null, out: null, t: 0 };
+  fMic.bands = () => performance.now() - spec.t < 250 ? spec.mic : null; fOut.bands = () => performance.now() - spec.t < 250 ? spec.out : null;
 
   /* ---- overrides: listen + speak ---- */
   window.listen = async function () {
