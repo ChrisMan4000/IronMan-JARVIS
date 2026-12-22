@@ -91,7 +91,7 @@
     if (m.type === 'mood_status') { if (window.jvMoodMsg) window.jvMoodMsg(m); return }
     if (m.type === 'hello') { if (m.voices && m.voices.length) voices = m.voices; styles = m.styles || styles; fillVoices(); lastSent = ''; sentVoice = ''; pushSettings(true); if (S.qv && on) { if (!REMOTE) tx({ type: 'on' }); else if (micSrc) window.listen() } status(); return }
     if (m.type === 'flush' || m.type === 'pause' || m.type === 'play') { toNode(m.type); return }
-    if (m.type === 'voices') { voices = m.voices || voices; fillVoices(); status(); return }
+    if (m.type === 'voices') { voices = m.voices || voices; fillVoices(); status(); if (window.jvVmFill) window.jvVmFill(); return }
     if (m.type === 'voice') { vstat = m.ok === false ? 'VOICE ERROR: ' + m.msg : m.ok ? '' : 'LOADING VOICE...'; status(); return }
     if (!active()) return;
     if (m.type === 'said') { const w = waits.get(m.id); if (w) { waits.delete(m.id); w(m.interrupted) } return }
@@ -157,6 +157,58 @@
     if (st && styles.length) { st.replaceChildren(...styles.map(s => new Option(String(s).toUpperCase(), s)));   // text only, never HTML
       st.value = S.qv_style }
   }
+  /* ---- X next to VOICE: fold-out to rename or delete YOUR clip voices (built-in voices stay) ---- */
+  function vmBuild() {
+    const b = document.getElementById('jvVmB'), pn = document.getElementById('jvSet'); if (!b || !pn || document.getElementById('jvVm')) return;
+    const st = document.createElement('style');
+    st.textContent = '#jvVm{position:fixed;z-index:59;width:252px;font-size:10px !important;max-height:calc(100vh - 24px);overflow:auto;color:rgb(60,190,235);font:12px/1.4 Consolas,"Segoe UI Mono",monospace;letter-spacing:.06em;transition:opacity .25s,transform .25s;scrollbar-width:thin}' +
+      '#jvVm.hide{opacity:0;transform:translateX(-16px);pointer-events:none}#jvVm input[type=text]{background:#061520;color:rgb(60,190,235);border:1px solid rgba(60,190,235,.35);font:inherit;font-size:10px;padding:2px 4px;flex:1;min-width:0;box-sizing:border-box}' +
+      '#jvVm .jvph{padding:9px 10px 6px}#jvVm .jvph h1{font-size:11px}#jvVm .jvsec{padding:6px 10px 4px}#jvVm .jvvr{border-left:1px solid rgba(60,190,235,.35);padding:4px 0 4px 7px;margin-bottom:6px}#jvVm .jvvr .jvshr{gap:4px;margin:0}#jvVm .jvbtn{padding:2px 5px;font-size:8px;letter-spacing:.1em}#jvVm .jvshmsg:empty{display:none}' +
+      '#jvQv .val:has(#jvVmB){text-align:left}#jvVmB{padding:1px 7px;font-size:10px}#jvVmB.on{color:#8fe6b8;border-color:#8fe6b8}';
+    document.head.appendChild(st);
+    const f = document.createElement('div'); f.id = 'jvVm'; f.className = 'jvrug hide';
+    f.innerHTML = '<div class="jvph"><h1>VOICES</h1><small>YOUR CLIPS</small></div><div class="jvln"></div><div class="jvsec"><div id="jvVmList"></div>' +
+      '<div class="jvhint2">Only your uploaded clip voices can be changed. Designed voices and characters are built in.</div></div>';
+    const ln = document.createElement('div'); ln.className = 'jvshlink';
+    document.body.append(f, ln);
+    const list = f.querySelector('#jvVmList'), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e };
+    const api = (q) => fetch(HTTP + '/voice?' + q, { method: 'POST' }).then(r => r.json());
+    function fill() {
+      list.textContent = '';
+      const mine = voices.filter(v => v.kind === 'clone' && /^clip_/.test(v.id));
+      if (!mine.length) list.append(el('div', 'jvhint2', 'No clip voices yet. Add one with UPLOAD AUDIO.'));
+      mine.forEach(v => {
+        const c = el('div', 'jvvr'), r = el('div', 'jvshr'), inp = el('input'), msg = el('div', 'jvshmsg jvhint2', v.id === S.qv_voice ? 'IN USE' : '');
+        inp.type = 'text'; inp.maxLength = 22; inp.spellcheck = false; inp.value = v.label;
+        const say = t => { msg.textContent = t; redraw() };
+        const ren = el('button', 'jvbtn', 'RENAME'), del = el('button', 'jvbtn', 'DELETE'); let armed = 0;
+        ren.onclick = () => { if (!online) return say('ENGINE OFFLINE'); say('...'); api('action=rename&id=' + encodeURIComponent(v.id) + '&label=' + encodeURIComponent(inp.value.trim())).then(j => say(j.msg)).catch(() => say('ENGINE NOT REACHABLE')) };
+        inp.onkeydown = e => { if (e.key === 'Enter') ren.click() };
+        del.onclick = () => {
+          if (!armed) { del.textContent = 'SURE?'; armed = setTimeout(() => { armed = 0; del.textContent = 'DELETE' }, 4000); return }
+          clearTimeout(armed); armed = 0; del.textContent = 'DELETE'; if (!online) return say('ENGINE OFFLINE');
+          say('...'); api('action=delete&id=' + encodeURIComponent(v.id)).then(j => say(j.msg)).catch(() => say('ENGINE NOT REACHABLE'));
+        };
+        r.append(inp, ren, del); c.append(r, msg); list.append(c);
+      });
+      redraw();
+    }
+    function redraw() { requestAnimationFrame(() => { place(); if (window.jvRug) window.jvRug(f) }); setTimeout(() => { if (window.jvRug && !f.classList.contains('hide')) window.jvRug(f) }, 300) }   // after the slide-in: a frame drawn at another size looks stretched
+    function place() {
+      if (f.classList.contains('hide')) return;
+      const r = b.getBoundingClientRect(), pr = pn.getBoundingClientRect();
+      f.style.left = (pr.right + 24) + 'px'; f.style.top = Math.max(12, Math.min(r.top - 40, innerHeight - f.offsetHeight - 12)) + 'px';
+      ln.style.left = r.right + 'px'; ln.style.top = (r.top + r.height / 2) + 'px'; ln.style.width = (pr.right + 24 - r.right) + 'px';
+    }
+    const open = o => {
+      if (o) { if (window.jvShClose) window.jvShClose(); const fl = document.getElementById('jvFly'); if (fl && !fl.classList.contains('hide')) document.getElementById('jvCb').click() }
+      f.classList.toggle('hide', !o); ln.style.display = o ? 'block' : 'none'; b.classList.toggle('on', o); if (o) fill()
+    };
+    b.onclick = () => open(f.classList.contains('hide'));
+    window.jvVmClose = () => open(false); window.jvVmFill = () => { if (!f.classList.contains('hide')) fill() };
+    const scr = pn.querySelector('.scr'); if (scr) scr.addEventListener('scroll', place);
+    new MutationObserver(() => { if (pn.classList.contains('hide')) open(false) }).observe(pn, { attributes: true, attributeFilter: ['class'] });
+  }
   function status() {
     const e = document.getElementById('jvQvSt'); if (!e) return;
     const has = online || seen(), useQ = S.qv && has;   // no engine on this PC = old voice section only
@@ -189,7 +241,7 @@
     const top = document.createElement('div'); top.id = 'jvQvEngRow';
     top.innerHTML = row('ENGINE', seg('qv', ['true', 'false'], ['QWEN LIVE', 'CHATTERBOX'])) + '<div id="jvQvSt"></div>';
     const sec = document.createElement('div'); sec.id = 'jvQv';
-    sec.innerHTML = row('VOICE', '<select data-k="qv_voice" id="jvQvVoice"><option value="jarvis">JARVIS</option></select>') +
+    sec.innerHTML = row('VOICE', '<select data-k="qv_voice" id="jvQvVoice"><option value="jarvis">JARVIS</option></select>', '<button class="jvbtn" id="jvVmB" title="Rename or delete your voices">X</button>') +
       '<div id="jvQvStyleRow">' + row('STYLE', '<select data-k="qv_style" id="jvQvStyle"><option value="neutral">NEUTRAL</option></select>') + '</div><div class="jvhint" id="jvQvStyleNo">Clip voices keep the style of their recording</div>' +
       row('ADD VOICE', '<div class="jvseg"><button id="jvQvUp">UPLOAD AUDIO</button></div><input type="file" id="jvQvFile" accept="audio/*,.wav,.mp3,.flac,.ogg" style="display:none">') + '<div class="jvhint" id="jvQvUpH">10-20 s of one person talking, no music · becomes a clone voice · <a href="https://movie-sounds.org/" target="_blank" rel="noopener" style="color:inherit">actors voice</a> · <a href="https://katana.video/cleanup-audio" target="_blank" rel="noopener" style="color:inherit">cleanup</a></div>' +
       '<div id="jvQvCustom">' + row('OWN STYLE', '<input type="text" id="jvQvText" maxlength="200" placeholder="e.g. sports commentator">') + '</div>' +
@@ -215,6 +267,7 @@
         uh.textContent = 'ADDED: ' + j.label + ' · first use loads 10-30 s'; set('qv_voice', j.id, true); fillVoices();
       }).catch(() => { uh.textContent = 'FAILED: engine not reachable' }).finally(() => { up.textContent = 'UPLOAD AUDIO'; up.disabled = false });
     };
+    vmBuild();
     const tt = document.getElementById('jvQvText'); tt.value = S.qv_style_text; tt.onchange = () => set('qv_style_text', tt.value.trim());
     const sw = document.getElementById('jvQvStop'); sw.value = S.qv_stop; sw.onchange = () => set('qv_stop', sw.value);
     const r = document.getElementById('jvQvTemp'); r.oninput = () => { r.nextElementSibling.textContent = (r.value / 100).toFixed(2) }; r.onchange = () => set('qv_temp', r.value / 100);

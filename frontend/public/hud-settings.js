@@ -130,6 +130,7 @@
 #jvSet input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:3px;background:rgba(60,190,235,.35);outline:none}
 #jvSet input[type=range]::-moz-range-thumb{width:8px;height:16px;background:rgb(60,190,235);border:0;border-radius:0}
 .jvseg{display:flex}.jvseg button{flex:1;padding:4px 0;border:1px solid rgba(60,190,235,.35);background:rgba(0,0,0,.25);color:rgb(60,190,235);font:inherit;font-size:10px;cursor:pointer;margin-left:-1px}.jvseg button.on{background:rgba(60,190,235,.75);color:#02060a}
+.jvtri{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:7px 0}.jvtc{display:flex;align-items:center;gap:8px}.jvtc label{font-size:11px;opacity:.85}.jvtc .val{font-size:10px;opacity:.6;min-width:24px}
 .jvtg{width:42px;height:18px;border:1px solid rgba(60,190,235,.35);position:relative;cursor:pointer;justify-self:start;background:rgba(0,0,0,.3)}
 .jvtg:after{content:"";position:absolute;top:3px;left:3px;width:10px;height:10px;background:rgba(60,190,235,.35);transition:.2s}.jvtg.on{border-color:#8fe6b8}.jvtg.on:after{left:27px;background:#8fe6b8}
 #jvSet select,#jvFly select{width:100%;background:#061520;color:rgb(60,190,235);border:1px solid rgba(60,190,235,.35);font:inherit;font-size:10px;padding:3px}
@@ -150,6 +151,7 @@
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   const seg = (k, opts, lab) => '<div class="jvseg" data-k="' + k + '">' + opts.map((o, i) => '<button data-v="' + o + '">' + (lab ? lab[i] : o) + '</button>').join('') + '</div>';
   const tg = k => '<div class="jvtg" data-k="' + k + '"></div>';
+  const tc = (l, k, t) => '<span class="jvtc" title="' + t + '"><label>' + l + '</label>' + tg(k) + '<span class="val"></span></span>';   // three toggles in one line
   const rng = (k, min, max, f) => '<input type="range" data-k="' + k + '" data-f="' + f + '" min="' + min + '" max="' + max + '">';
   const row = (l, c, v) => '<div class="jvrow"><label>' + l + '</label>' + c + '<span class="val">' + (v || '') + '</span></div>';
   const hint = t => '<div class="jvhint">' + t + '</div>';
@@ -158,7 +160,7 @@
   const pn = document.createElement('div'); pn.id = 'jvSet'; pn.className = 'jvrug hide';
   pn.innerHTML = '<div class="scr"><div class="jvph"><h1>SYSTEM SETTINGS</h1><small>J.A.R.V.I.S. // CFG</small></div><div class="jvln"></div>' +
     '<div class="jvsec"><h2>DISPLAY</h2>' + row('FRAME RATE', seg('fps', ['30', '60', '120']), 'FPS') + hint('Lower = faster voice replies (less GPU)') +
-    row('BRAIN DETAIL', seg('brain', ['LOW', 'MED', 'HIGH'])) + hint('Applies after reload (F5)') + row('WORN LOOK', tg('wear')) + row('COMPACT MODE', tg('compact')) + hint('Off = automatic by screen shape') + row('INTRO ANIMATION', tg('intro')) + '</div>' +
+    row('BRAIN DETAIL', seg('brain', ['LOW', 'MED', 'HIGH'])) + hint('Applies after reload (F5)') + '<div class="jvtri">' + tc('WORN', 'wear', 'Scratched, worn look') + tc('COMPACT', 'compact', 'Off = automatic by screen shape') + tc('INTRO', 'intro', 'Intro animation at start') + '</div>' + '</div>' +
     '<div class="jvsec"><h2>VOICE</h2><div id="jvMain"></div><div class="jvv jvrug" id="jvCb"><span style="font-size:15px;opacity:.7">&#9638;</span><div><div class="jvvn">CHATTERBOX</div><div class="jvvd" id="jvCbSub">More voices</div></div><span id="jvCbArr" style="font-size:15px;opacity:.7">&#9656;</span></div>' +
     row('SPEAKING PACE', rng('speed', 70, 130, 'x')) + row('VOICE VOLUME', rng('vol', 0, 100, '%')) + row('EXAGGERATION', rng('exaggeration', 25, 200, 'd')) + hint('Neutral = 0.5, extreme values can be unstable') +
     row('TEMPERATURE', rng('temperature', 5, 150, 'd')) + hint('0.6 = steady (Jarvis default) \u00b7 higher = more varied') + '</div>' +
@@ -271,7 +273,7 @@
       f2.style.left = (pr.right + 24) + 'px'; f2.style.top = Math.max(12, Math.min(r.top - 60, innerHeight - f2.offsetHeight - 12)) + 'px';
       ln.style.left = r.right + 'px'; ln.style.top = (r.top + r.height / 2) + 'px'; ln.style.width = (pr.right + 24 - r.right) + 'px';
     }
-    function open(o) {
+    function open(o) { if (o && window.jvVmClose) window.jvVmClose();
       f2.classList.toggle('hide', !o); ln.style.display = o ? 'block' : 'none'; document.getElementById('jvShArr').innerHTML = o ? '&#9666;' : '&#9656;';
       if (o) { const cb = document.getElementById('jvFly'); if (cb && !cb.classList.contains('hide')) document.getElementById('jvCb').click(); refresh(); place() }
     }
@@ -354,7 +356,7 @@
   function place() { const r = cbBtn.getBoundingClientRect(), pr = pn.getBoundingClientRect(); fly.style.left = (pr.right + 24) + 'px';
     fly.style.top = Math.max(12, Math.min(r.top - 60, innerHeight - fly.offsetHeight - 12)) + 'px';
     link.style.left = r.right + 'px'; link.style.top = (r.top + r.height / 2) + 'px'; link.style.width = (pr.right + 24 - r.right) + 'px' }
-  const flyOpen = o => { if (o && window.jvShClose) window.jvShClose(); fly.classList.toggle('hide', !o); link.style.display = o ? 'block' : 'none'; document.getElementById('jvCbArr').innerHTML = o ? '&#9666;' : '&#9656;'; if (o) { place(); requestAnimationFrame(rugAll) } };
+  const flyOpen = o => { if (o && window.jvShClose) window.jvShClose(); if (o && window.jvVmClose) window.jvVmClose(); fly.classList.toggle('hide', !o); link.style.display = o ? 'block' : 'none'; document.getElementById('jvCbArr').innerHTML = o ? '&#9666;' : '&#9656;'; if (o) { place(); requestAnimationFrame(rugAll) } };
   cbBtn.onclick = () => flyOpen(fly.classList.contains('hide'));
   pn.querySelector('.scr').onscroll = () => { if (!fly.classList.contains('hide')) place() };
   gear.onclick = () => { const open = pn.classList.contains('hide'); pn.classList.toggle('hide', !open); gear.classList.toggle('on', open);

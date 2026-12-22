@@ -47,17 +47,17 @@
   window.jvMoodVoice = () => (S.qm && S.qm_voice && used && VOICE[used.mood]) || '';
 
   /* ---- settings ---- */
-  const css = '#jvMood input[type=text]{background:#061520;color:rgb(60,190,235);border:1px solid rgba(60,190,235,.35);font:inherit;font-size:11px;padding:3px 5px;width:100%;box-sizing:border-box}#jvMood .jvtone{grid-template-columns:150px 1fr}#jvMoodSt.bad{color:#ff9a3d;opacity:.9}#jvMoodSt.ok{color:#8fe6b8;opacity:.9}';
+  const css = '#jvMood input[type=text]{background:#061520;color:rgb(60,190,235);border:1px solid rgba(60,190,235,.35);font:inherit;font-size:11px;padding:3px 5px;width:100%;box-sizing:border-box}#jvMood .jvtone{grid-template-columns:150px 1fr}#jvMoodG{display:grid;grid-template-columns:1fr 1fr;column-gap:22px}#jvMoodMore{display:contents}#jvTones{grid-column:1/-1}#jvMood .jvc{grid-template-columns:1fr 44px 24px;gap:8px;margin:3px 0}#jvMood .jvc label{white-space:nowrap}#jvMoodSt{float:right;margin:0;letter-spacing:.06em}#jvMoodSt.bad{color:#ff9a3d;opacity:.9}#jvMoodSt.ok{color:#8fe6b8;opacity:.9}';
   const $ = id => document.getElementById(id);
   function status() {
     const e = $('jvMoodSt'); if (!e) return;
     const on = !!S.qm, T = { ready: 'LISTENING FOR YOUR MOOD', loading: 'LOADING (FIRST TIME: 2 GB DOWNLOAD)', error: 'NOT WORKING: ' + est.msg };
-    e.textContent = !on ? 'Hears angry, sad, happy ... in your voice, any language. Uses about 0.9 GB of GPU memory' : T[est.status] || 'VOICE ENGINE STARTING / OFFLINE';
+    e.textContent = !on ? 'Angry, sad, happy ... in any language \u00b7 0.9 GB GPU' : T[est.status] || 'VOICE ENGINE STARTING / OFFLINE';
     e.className = 'jvhint' + (on ? est.status === 'ready' ? ' ok' : ' bad' : '');
     $('jvMoodMore').style.display = on ? '' : 'none';
     const ch = window.jvQvKind && window.jvQvKind() === 'custom' && S.qv_style === 'neutral';
     $('jvMoodVr').style.opacity = ch ? '' : '.35';
-    $('jvMoodVh').textContent = ch ? 'His voice gets softer, livelier ... with your mood' : 'Only with VOICE = RYAN or AIDEN and STYLE = NEUTRAL. Other voices change the words only';
+    $('jvMoodVr').title = ch ? 'His voice gets softer, livelier ... with your mood' : 'Only with VOICE = RYAN or AIDEN and STYLE = NEUTRAL. Other voices change the words only';
   }
   const note = t => { $('jvMoodMsg').textContent = t };
   const jget = r => { if (!r.ok) throw new Error('http ' + r.status); return r.json() };
@@ -69,15 +69,15 @@
     const vs = $('jvMain') && $('jvMain').closest('.jvsec'); if (!vs) return false;
     if ($('jvMood')) return true;
     const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
-    const row = (l, c, v) => '<div class="jvrow"><label>' + l + '</label>' + c + '<span class="val">' + (v || '') + '</span></div>', tg = k => '<div class="jvtg" data-k="' + k + '"></div>';
+    const row = (l, c, v) => '<div class="jvrow"><label>' + l + '</label>' + c + '<span class="val">' + (v || '') + '</span></div>', cell = (l, c) => '<div class="jvrow jvc"><label>' + l + '</label>' + c + '<span class="val"></span></div>', tg = k => '<div class="jvtg" data-k="' + k + '"></div>';
     const s = document.createElement('div'); s.className = 'jvsec'; s.id = 'jvMood';
-    s.innerHTML = '<h2>MOOD</h2>' + row('READ MY MOOD', tg('qm')) + '<div class="jvhint" id="jvMoodSt"></div><div id="jvMoodMore">' +
-      row('SHOW MOOD', tg('qm_show')) + '<div class="jvhint">One line in the chat per spoken question: mood and reply style</div>' +
+    s.innerHTML = '<h2>MOOD<span class="jvhint" id="jvMoodSt"></span></h2><div id="jvMoodG">' + cell('READ MY MOOD', tg('qm')) + '<div id="jvMoodMore">' +
+      '<div title="One line in the chat per spoken question: mood and reply style">' + cell('SHOW IN CHAT', tg('qm_show')) + '</div>' +
+      '<div id="jvMoodVr">' + cell('VOICE FOLLOWS', tg('qm_voice')) + '</div>' +
+      '<div class="jvrow jvc" id="jvToneB" style="cursor:pointer"><label>TONES, CERTAINTY</label><span></span><span class="val">&#9656;</span></div><div id="jvTones" style="display:none">' +
       row('MINIMUM CERTAINTY', '<input type="range" data-k="qm_min" data-f="%" min="30" max="95">') + '<div class="jvhint">Below this the mood is ignored</div>' +
-      '<div id="jvMoodVr">' + row('VOICE FOLLOWS', tg('qm_voice')) + '</div><div class="jvhint" id="jvMoodVh"></div>' +
-      '<div class="jvrow" id="jvToneB" style="cursor:pointer"><label>TONE PER MOOD</label><span></span><span class="val">&#9656;</span></div><div id="jvTones" style="display:none">' +
       MOODS.map(m => '<div class="jvrow jvtone"><label>' + m.toUpperCase() + '</label><input type="text" maxlength="200" id="jvTone_' + m + '"></div>').join('') +
-      '<div class="jvrow jvtone"><label></label><div class="jvseg"><button id="jvToneDef">DEFAULT TONES</button></div></div><div class="jvhint" id="jvMoodMsg"></div></div></div>';
+      '<div class="jvrow jvtone"><label></label><div class="jvseg"><button id="jvToneDef">DEFAULT TONES</button></div></div><div class="jvhint" id="jvMoodMsg"></div></div></div></div>';
     vs.after(s);
     const set = (k, v) => { window.jvHudSet(k, v); sync(); if (window.jvQvPush) window.jvQvPush() };
     s.querySelectorAll('.jvtg').forEach(t => { t.onclick = () => set(t.dataset.k, !S[t.dataset.k]) });

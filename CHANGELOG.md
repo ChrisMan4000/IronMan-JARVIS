@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### IronMan J.A.R.V.I.S. HUD v1.65 (2026-12-22)
+
+- HUD settings: the MOOD part is a third as tall: two columns, its status next to the heading, SHOW IN CHAT and VOICE FOLLOWS explain themselves when you point at them, MINIMUM CERTAINTY moved into the TONES, CERTAINTY fold.
+- HUD settings: DISPLAY shows WORN, COMPACT and INTRO side by side in one line (the explanations appear when you point at them).
+- HUD settings: a small X next to VOICE opens a fold-out to rename or delete your uploaded clip voices (built-in voices stay). Delete asks "SURE?" first and refuses the voice in use.
+
 ### IronMan J.A.R.V.I.S. HUD v1.64 (2026-12-21)
 
 - **Added:** mood reading (optional, with the Qwen live voice). The open model

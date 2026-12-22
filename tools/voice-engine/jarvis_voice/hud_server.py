@@ -69,6 +69,42 @@ def all_voices(cfg):
     return vs
 
 
+def edit_clip(voices, vid, action, label="", current=None, home=None):
+    """HUD voice manager: rename or delete one of YOUR clip voices (~/.openjarvis/voices/<name>.wav).
+    Built-in voices (config.toml, Qwen characters) are never changed. The name lives in <name>.json next to the clip."""
+    home = Path(home or HOME_VOICES)
+    v = voices.get(vid)
+    if not v or v.get("kind") != "clone" or not vid.startswith("clip_"):
+        return {"ok": False, "msg": "only your own clip voices can be changed"}
+    w = Path(v["ref_audio"])
+    if w.parent.resolve() != home.resolve() or w.suffix.lower() != ".wav":
+        return {"ok": False, "msg": "only your own clip voices can be changed"}
+    if action == "rename":
+        name = re.sub(r"[^A-Za-z0-9 _.-]+", "", str(label or "")).strip()[:22]
+        if not name:
+            return {"ok": False, "msg": "type a name first (letters, numbers)"}
+        j = w.with_suffix(".json")
+        meta = {}
+        if j.exists():
+            try:
+                meta = json.loads(j.read_text("utf-8"))
+            except ValueError:
+                meta = {}
+        meta["label"] = name
+        j.write_text(json.dumps(meta, indent=2) + "\n", "utf-8")
+        v["label"] = name.upper()
+        return {"ok": True, "msg": "RENAMED: " + v["label"]}
+    if action == "delete":
+        if vid == current:
+            return {"ok": False, "msg": "pick another voice first, this one is in use"}
+        for f in (w, w.with_suffix(".json")):
+            if f.exists():
+                f.unlink()
+        voices.pop(vid, None)
+        return {"ok": True, "msg": "DELETED"}
+    return {"ok": False, "msg": "unknown action"}
+
+
 def next_voice(st, now, asked, style_changed):
     """Voice to load, or None. st["voice"] = the one asked for last: it may still be loading while the next setting arrives.
     2026-12-21: AIDEN, then STYLE = NEUTRAL a moment later loaded the old voice again."""
@@ -347,6 +383,20 @@ def main():
                              "desc": "Clone of your clip " + w.name, "aliases": []}
         notify({"type": "voices", "voices": voice_list(e)})
         return {"ok": True, "id": vid, "label": w.stem.upper()[:22], "file": w.name}
+
+    @app.post("/voice")
+    async def voice_edit(request: Request, action: str = "", id: str = "", label: str = ""):
+        """HUD voice manager (X next to VOICE): rename or delete a clip voice."""
+        if request.headers.get("origin") not in HUD_ORIGINS:
+            return JSONResponse({"ok": False, "msg": "refused: not from the HUD"}, status_code=403)
+        e = st["engine"]
+        if not e:
+            return {"ok": False, "msg": "engine not ready yet"}
+        cur = st.get("voice") or e.tts.voice
+        r = edit_clip(e.tts.voices, id, action, label, cur)
+        if r["ok"]:
+            notify({"type": "voices", "voices": voice_list(e)})
+        return r
 
     @app.post("/mood")
     async def mood_of_clip(request: Request):
