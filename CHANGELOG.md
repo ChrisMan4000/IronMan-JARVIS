@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Package security update (2026-12-26)
+
+- **Security:** es-toolkit 1.54.0 and semver (chat page), transformers 5.25.1 and ujson 6.1.0 close three Dependabot alerts. Newer transformers also needs huggingface-hub 2.8, torch 2.14, vLLM 0.35 and LiteLLM 1.110.4 in the lockfile.
+- **Known:** orjson (3 alerts) and Pillow (1 alert) have no fixed release yet. The Jarvis installer does not install orjson, and Jarvis does not use the affected Pillow part (ImageMath).
+
 ### IronMan J.A.R.V.I.S. HUD v1.67 (2026-12-26)
 
 - **Changed:** large clean-up of the code: smaller files, clear names, about 600 more automatic tests. The look stays the same.
