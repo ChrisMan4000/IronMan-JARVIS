@@ -32,15 +32,16 @@ Modified OpenJarvis files (each carries a "Modified for the IronMan J.A.R.V.I.S.
   src/openjarvis/tools/web_search.py
 
 Files added by this project:
-  frontend/public/hud.html           the full-screen HUD
+  frontend/public/hud.html, hud-*.js  the full-screen HUD and its scripts
   src/openjarvis/tools/hue_*.py      Philips Hue tools (optional)
   src/openjarvis/tools/tado_heating.py   Tado heating tool (optional)
 src/openjarvis/tools/sonos_control.py   Sonos speaker tool (optional)
   src/openjarvis/tools/rss_news.py   news headlines tool
   src/openjarvis/tools/oracle_search.py  document search tool
+  src/openjarvis/tools/user_env.py, lmstudio_embeddings.py, tool_marks.py, rag_cache.py  shared helpers of these tools
   src/openjarvis/tools/tool_reply.py, jarvis_home.py  shared reply builder of the home tools, one place for the .openjarvis folder
   src/openjarvis/tools/storage/sqlite_dense.py  meaning-based memory backend (SQLite + LM Studio embeddings)
-  src/openjarvis/speech/chatterbox_tts.py  optional GPU voice (Chatterbox Multilingual V3/V2 or Turbo, streaming, needs chatterbox-tts)
+  src/openjarvis/speech/chatterbox_*.py, voice_log.py  optional GPU voice (Chatterbox Multilingual V3/V2 or Turbo, streaming, needs chatterbox-tts)
   src/openjarvis/speech/voice_fx.py  optional "studio" sound for a voice clip
   frontend/public/hud-terrain.js     3D voice spectrogram
   frontend/public/hud-settings.js, hud-weather.js  HUD settings panel (gear) and weather details view

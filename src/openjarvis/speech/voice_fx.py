@@ -1,8 +1,8 @@
-# New file for the IronMan J.A.R.V.I.S. project (see NOTICE).
 """Small stateful audio effects for streamed speech (works chunk by chunk, no clicks).
 
 "studio": warm EQ + gentle compressor + light room echo, the "take 5" JARVIS polish
 (same idea as the ffmpeg chain highpass/bass/eq/treble/acompressor/aecho/loudnorm).
+Needs numpy and scipy: import it only when the effect is used.
 """
 
 from __future__ import annotations
@@ -10,8 +10,13 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import numpy as np
+from scipy.signal import lfilter
 
-def _biquad(kind: str, f0: float, sr: int, gain_db: float = 0.0, q: float = 0.707):
+
+def _biquad(
+    kind: str, f0: float, sr: int, gain_db: float = 0.0, q: float = 0.707
+) -> tuple[list[float], list[float]]:
     """RBJ cookbook biquad -> (b, a) normalized."""
     A = 10 ** (gain_db / 40)
     w = 2 * math.pi * f0 / sr
@@ -26,11 +31,27 @@ def _biquad(kind: str, f0: float, sr: int, gain_db: float = 0.0, q: float = 0.70
     elif kind in ("low", "high"):
         s = 2 * math.sqrt(A) * alpha
         if kind == "low":
-            b = [A * ((A + 1) - (A - 1) * cw + s), 2 * A * ((A - 1) - (A + 1) * cw), A * ((A + 1) - (A - 1) * cw - s)]
-            a = [(A + 1) + (A - 1) * cw + s, -2 * ((A - 1) + (A + 1) * cw), (A + 1) + (A - 1) * cw - s]
+            b = [
+                A * ((A + 1) - (A - 1) * cw + s),
+                2 * A * ((A - 1) - (A + 1) * cw),
+                A * ((A + 1) - (A - 1) * cw - s),
+            ]
+            a = [
+                (A + 1) + (A - 1) * cw + s,
+                -2 * ((A - 1) + (A + 1) * cw),
+                (A + 1) + (A - 1) * cw - s,
+            ]
         else:
-            b = [A * ((A + 1) + (A - 1) * cw + s), -2 * A * ((A - 1) + (A + 1) * cw), A * ((A + 1) + (A - 1) * cw - s)]
-            a = [(A + 1) - (A - 1) * cw + s, 2 * ((A - 1) - (A + 1) * cw), (A + 1) - (A - 1) * cw - s]
+            b = [
+                A * ((A + 1) + (A - 1) * cw + s),
+                -2 * A * ((A - 1) + (A + 1) * cw),
+                A * ((A + 1) + (A - 1) * cw - s),
+            ]
+            a = [
+                (A + 1) - (A - 1) * cw + s,
+                2 * ((A - 1) - (A + 1) * cw),
+                (A + 1) - (A - 1) * cw - s,
+            ]
     else:
         raise ValueError(kind)
     return [x / a[0] for x in b], [x / a[0] for x in a]
@@ -40,8 +61,6 @@ class StudioFX:
     """Call process(chunk) for each float32 chunk in order; state carries over."""
 
     def __init__(self, sr: int = 24000) -> None:
-        import numpy as np
-
         self.sr = sr
         self.filters = [
             _biquad("hp", 60, sr, q=0.707),
@@ -60,13 +79,10 @@ class StudioFX:
         self.hist = np.zeros(self.d2, np.float32)  # last samples for the echo taps
 
     def process(self, x: Any) -> Any:
-        import numpy as np
-        from scipy.signal import lfilter
-
         y = np.asarray(x, dtype=np.float64)
         for i, (b, a) in enumerate(self.filters):
             y, self.zi[i] = lfilter(b, a, y, zi=self.zi[i])
-        # compressor (peak envelope, ratio 3) - per-sample loop kept small with numpy blocks
+        # compressor (peak envelope, ratio 3), sample by sample
         out = np.empty_like(y)
         env, att, rel, thr = self.env, self.att, self.rel, self.thr
         ay = np.abs(y)
@@ -80,7 +96,11 @@ class StudioFX:
         # light room echo (two taps), state = last d2 samples
         buf = np.concatenate([self.hist.astype(np.float64), out])
         n0 = len(self.hist)
-        wet = 0.8 * out + 0.12 * buf[n0 - self.d1 : n0 - self.d1 + len(out)] + 0.08 * buf[: len(out)]
+        wet = (
+            0.8 * out
+            + 0.12 * buf[n0 - self.d1 : n0 - self.d1 + len(out)]
+            + 0.08 * buf[: len(out)]
+        )
         self.hist = buf[-self.d2 :].astype(np.float32)
         wet *= 0.85 * 1.6  # out gain, then a fixed lift in place of loudnorm
         return np.clip(wet, -0.98, 0.98).astype(np.float32)

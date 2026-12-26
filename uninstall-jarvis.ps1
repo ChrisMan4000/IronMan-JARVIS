@@ -3,31 +3,38 @@
 #   powershell -ExecutionPolicy Bypass -File .\uninstall-jarvis.ps1
 # It shows what it will remove and asks before anything is deleted. It never touches programs
 # like Git, Node, uv or LM Studio, and never touches your LM Studio models.
-# Exit codes: 0 = removed (or cancelled by you), 1 = this is not the project folder, nothing was changed.
+# Exit codes: 0 = removed (or cancelled by you), 1 = this is not the project folder (nothing was changed) or some files could not be removed.
 $Repo = $PSScriptRoot
 . (Join-Path $Repo 'tools\jarvis-common.ps1')
 $desk = [Environment]::GetFolderPath('Desktop')
 $shortcuts = (Join-Path $desk 'Jarvis.lnk'), (Join-Path $desk 'Stop Jarvis.lnk')
 $voiceCache = Join-Path $env:USERPROFILE '.cache\huggingface\hub\models--hexgrad--Kokoro-82M'
-$lhmMarker = 'C:\Program Files\LibreHardwareMonitor\installed-by-ironman-jarvis.txt'
+$lhmMarker = Join-Path $JarvisFanFolder $JarvisFanMarker
 function Get-FolderSizeGB([string]$Path) {
   if (-not (Test-Path $Path)) { return 0 }
   $b = (Get-ChildItem $Path -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
   return [math]::Round($b / 1GB, 2)
 }
 
+$script:complete = $true
+function Uninstall-UserFolder([string]$Path, [string]$Label) {
+  # deletes a folder and says what really happened (a file may still be in use)
+  Remove-Item $Path -Recurse -Force -ErrorAction SilentlyContinue
+  if (Test-Path $Path) { $script:complete = $false; Write-Host "Could not remove everything in $Path (a file is still in use?). Delete that folder yourself after a restart." -ForegroundColor Yellow }
+  else { Write-Host "removed $Label" }
+}
+
 # safety: only continue if this really is the project folder (the folder is deleted recursively at the end)
 if (-not (Test-JarvisProjectFolder $Repo)) { Write-Host "This does not look like the IronMan-JARVIS folder. Nothing was changed." -ForegroundColor Red; exit 1 }
 # parts in Windows itself that need administrator rights to remove (fan monitor, LAN gateway firewall rule)
-netsh advfirewall firewall show rule name="$JarvisGatewayFirewallRule" 2>&1 | Out-Null; $gatewayRule = ($LASTEXITCODE -eq 0)
-$windowsParts = $gatewayRule -or (Test-Path $lhmMarker) -or [bool](Get-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue)
+$windowsParts = (Test-FirewallRule $JarvisGatewayFirewallRule) -or (Test-Path $lhmMarker) -or [bool](Get-ScheduledTask -TaskName $JarvisFanTaskName -ErrorAction SilentlyContinue)
 
 Write-Host "This will remove:" -ForegroundColor Yellow
 Write-Host "  - the project folder  $Repo  ($(Get-FolderSizeGB $Repo) GB)"
 Write-Host "  - your settings, Hue key, Tado login, LAN gateway password and logs  $JarvisConfigDir  ($(Get-FolderSizeGB $JarvisConfigDir) GB)"
 Write-Host "  - the desktop icons 'Jarvis' and 'Stop Jarvis'"
 Write-Host "  - the user settings $($JarvisUserEnvVars -join ', ')"
-if ($windowsParts) { Write-Host "  - the fan monitor task and LibreHardwareMonitor (only if this setup installed it) and the firewall rules for ports 8085/8443 (Windows asks for administrator permission)" }
+if ($windowsParts) { Write-Host "  - the fan monitor task and LibreHardwareMonitor (only if this setup installed it) and the firewall rules for ports $JarvisFanPort/$JarvisGatewayPort (Windows asks for administrator permission)" }
 Write-Host "It will NOT remove Git, uv, Node, Rust, LM Studio or your downloaded models."
 $t = Read-Host "Type UNINSTALL to continue (anything else cancels)"
 if ($t -cne 'UNINSTALL') { Write-Host "Cancelled. Nothing was changed."; exit 0 }
@@ -51,14 +58,15 @@ foreach ($n in $JarvisUserEnvVars) { [Environment]::SetEnvironmentVariable($n, $
 Write-Host "removed icons and user settings"
 
 # 4. settings, keys and logs
-if (Test-Path $JarvisConfigDir) { Remove-Item $JarvisConfigDir -Recurse -Force -ErrorAction SilentlyContinue; Write-Host "removed $JarvisConfigDir" }
+if (Test-Path $JarvisConfigDir) { Uninstall-UserFolder -Path $JarvisConfigDir -Label $JarvisConfigDir }
 
 # 5. optional: voice model cache (shared with other Hugging Face programs, so ask)
-if ((Test-Path $voiceCache) -and (Read-YesNo "Also remove the downloaded voice model (Kokoro, $(Get-FolderSizeGB $voiceCache) GB)?")) { Remove-Item $voiceCache -Recurse -Force -ErrorAction SilentlyContinue; Write-Host "removed voice model" }
+if ((Test-Path $voiceCache) -and (Read-YesNo "Also remove the downloaded voice model (Kokoro, $(Get-FolderSizeGB $voiceCache) GB)?")) { Uninstall-UserFolder -Path $voiceCache -Label 'voice model' }
 
 # 6. the project folder itself (a script cannot delete its own folder while running: a helper does it a moment later)
 Write-Host "Removing the project folder in a few seconds..." -ForegroundColor Cyan
 Set-Location $env:USERPROFILE
 Start-Process cmd -WindowStyle Hidden -ArgumentList '/c', "ping 127.0.0.1 -n 4 >nul & rmdir /s /q `"$Repo`""
+if (-not $complete) { Write-Host "Almost done: the project folder goes now, the files named above are left." -ForegroundColor Yellow; exit 1 }
 Write-Host "Done. Project Jarvis is gone. To remove programs too, use Windows Settings > Apps, or: winget uninstall <name>" -ForegroundColor Green
 exit 0

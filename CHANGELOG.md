@@ -8,6 +8,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### IronMan J.A.R.V.I.S. HUD v1.67 (2026-12-26)
+
+- **Changed:** large clean-up of the code: smaller files, clear names, about 600 more automatic tests. The look stays the same.
+- **Fixed:** text typed while the live voice listened or spoke was never answered.
+- **Fixed:** a failed weather request emptied the weather box for two hours. It now keeps the last weather and tries again after a minute.
+- **Fixed:** the approval box stayed open after the last answer.
+- **Fixed:** a Hue command for an unknown room could switch a lamp in another room, and "Verified: YES" is now only said when on/off and brightness really match.
+- **Fixed:** a new installation got a Tado library version that cannot log in.
+- **Fixed:** a tool you declined in the installer comes back when you choose it in a later run.
+- **Fixed:** the Services box shows a live voice that failed to start as a problem instead of "Loading".
+- **Fixed:** damaged settings files are kept instead of being overwritten.
+- **Fixed:** when the Chatterbox voice failed twice, Jarvis stayed silent without a word. The chat now says so and the reason is in `voice.log`.
+- **Fixed:** the brain picture comes back after the graphics driver restarts.
+- **Fixed:** a click during the intro could leave the HUD without any text until a reload.
+- **Fixed:** the ventilation tool says "Verified: YES" only when the unit is really on.
+- **Fixed:** one damaged file no longer stops the document search from updating.
+- **Fixed:** your own index folder for document search is used everywhere.
+- **Fixed:** Stop Jarvis no longer breaks off a running model download in LM Studio.
+- **Security:** the phone gateway refuses commands that another website sends through your logged-in browser.
+
 ### IronMan J.A.R.V.I.S. HUD v1.66 (2026-12-22)
 
 - **Added:** the audio box is a live 3D spectrogram (needs a graphics card): orange while Jarvis listens to you, blue while he speaks, with a smooth change between the two. Without a graphics card, or with HUD settings > DISPLAY > 3D AUDIO off, the old flat view stays.

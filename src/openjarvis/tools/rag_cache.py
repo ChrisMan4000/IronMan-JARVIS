@@ -17,8 +17,8 @@ import logging
 import os
 import threading
 import time
-import urllib.request
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, TypedDict
 
 try:  # installed with the document search; this module's readers need it
@@ -26,12 +26,32 @@ try:  # installed with the document search; this module's readers need it
 except ImportError:
     np = None
 
+from openjarvis.tools.lmstudio_embeddings import embed_query
+
 logger = logging.getLogger(__name__)
 
-SRC = r"C:\AI\Big-RAG"  # the Big RAG plugin's index
-OUT = r"C:\AI\Big-RAG-cache"  # the fast cache written here
-EMBED_URL = "http://localhost:1234/v1/embeddings"  # LM Studio
-EMBED_MODEL = "text-embedding-nomic-embed-text-v1.5"
+# Settings of the Big RAG plugin, written by the installer: its two folders.
+PLUGIN_SETTINGS = Path.home() / ".lmstudio" / "big-rag-tools-config.json"
+DEFAULT_INDEX = r"C:\AI\Big-RAG"
+
+
+def plugin_folder(setting: str) -> str:
+    """A folder named in the plugin's settings, "" when it is not set."""
+    try:
+        folder = json.loads(PLUGIN_SETTINGS.read_text("utf-8-sig")).get(setting)
+    except (OSError, ValueError, AttributeError):  # no plugin, or a broken file
+        return ""
+    return folder.strip() if isinstance(folder, str) else ""
+
+
+def index_folder() -> str:
+    """The folder chosen in the setup, else the usual one."""
+    chosen = plugin_folder("vectorStoreDirectory")
+    return chosen if os.path.isdir(chosen) else DEFAULT_INDEX
+
+
+SRC = index_folder()  # the Big RAG plugin's index
+OUT = SRC.rstrip("\\/") + "-cache"  # the fast cache written here
 REFRESH_EVERY = 60.0  # seconds between checks for changed shards
 
 
@@ -55,6 +75,15 @@ def _signature(path: str) -> list[int]:
     """File size + change time, to see whether an index.json changed."""
     st = os.stat(path)
     return [st.st_size, int(st.st_mtime)]
+
+
+def _saved_signature(sig_file: str) -> list[int] | None:
+    """The signature of the last rebuild; None when missing or damaged."""
+    try:
+        with open(sig_file, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 def _to_disk(metadata: dict[str, Any]) -> dict[str, Any]:
@@ -108,10 +137,9 @@ def refresh(verbose: bool = True) -> int:
         )
         current = _signature(index_json)
         try:
-            if all(os.path.exists(p) for p in (sig_file, npy, jsonl)):
-                with open(sig_file, encoding="utf-8") as f:
-                    if json.load(f) == current:
-                        continue
+            cached = os.path.exists(npy) and os.path.exists(jsonl)
+            if cached and _saved_signature(sig_file) == current:
+                continue
             count = _rebuild_shard(index_json, npy, jsonl)
             with open(sig_file, "w", encoding="utf-8") as f:
                 json.dump(current, f)
@@ -151,14 +179,13 @@ class _LoadedCache:
     texts_sig: tuple[tuple[str, float], ...] | None = None
     texts: list[Passage] = field(default_factory=list)
     refreshed_at: float = 0.0
-    lowered_source: list[Passage] | None = (
-        None  # passages the lower-case copy was made from
-    )
-    lowered: list[str] = field(default_factory=list)
+    # A passage list and its lower-case texts; one value, so that a parallel count
+    # never pairs a new list with the texts of the old one.
+    lowered: tuple[list[Passage], list[str]] | None = None
 
     def forget(self) -> None:
         """Drop everything, so the next call reads the cache folder again."""
-        self.index_sig = self.texts_sig = self.lowered_source = None
+        self.index_sig = self.texts_sig = self.lowered = None
         self.refreshed_at = 0.0
 
 
@@ -221,39 +248,18 @@ def load_passages(refresh_every: float = REFRESH_EVERY) -> list[Passage]:
         return _loaded.texts
 
 
-def embed_batch(texts: list[str], timeout: float = 60.0) -> list[list[float]]:
-    """Raw vectors for several texts from the LM Studio embedding model, in order.
-
-    The one LM Studio embedding client: embed_query() below and the memory store's
-    LMStudioEmbedder (tools/storage/sqlite_dense.py) both use it.
-    """
-    body = json.dumps({"model": EMBED_MODEL, "input": texts}).encode()
-    req = urllib.request.Request(
-        EMBED_URL, data=body, headers={"Content-Type": "application/json"}
-    )
-    # Fixed http://localhost URL: no user-controlled scheme reaches urlopen.
-    with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310
-        data = json.load(r)["data"]
-    return [row["embedding"] for row in sorted(data, key=lambda d: d.get("index", 0))]
-
-
-def embed_query(text: str, timeout: float = 60.0) -> np.ndarray:
-    """The question as a normalized vector from the LM Studio embedding model."""
-    _need_numpy()
-
-    vector = np.array(embed_batch([text], timeout)[0], dtype=np.float32)
-    return vector / np.linalg.norm(vector)
-
-
 def search(
     query: str, k: int = 4, min_score: float = 0.0, timeout: float = 60.0
 ) -> list[tuple[float, Passage]]:
-    """The k passages closest in meaning to the query, best first, >= min_score."""
+    """The k passages closest in meaning to the query, best first, >= min_score.
+
+    Raises FileNotFoundError when there is no cached passage at all.
+    """
     _need_numpy()
 
     vectors, passages = load_index()
     if not passages:
-        return []
+        raise FileNotFoundError(OUT)
     scores = vectors @ embed_query(query, timeout)
     k = min(k, len(scores))
     best = np.argpartition(-scores, k - 1)[:k]
@@ -265,10 +271,11 @@ def search(
 
 def _lower_texts(passages: list[Passage]) -> list[str]:
     """Lower-case passage texts, made once per loaded passage list."""
-    if _loaded.lowered_source is not passages:
-        _loaded.lowered_source = passages
-        _loaded.lowered = [p["text"].lower() for p in passages]
-    return _loaded.lowered
+    cached = _loaded.lowered
+    if cached is None or cached[0] is not passages:
+        cached = passages, [p["text"].lower() for p in passages]
+        _loaded.lowered = cached
+    return cached[1]
 
 
 def count_documents(

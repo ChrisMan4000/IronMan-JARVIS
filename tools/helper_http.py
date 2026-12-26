@@ -3,8 +3,10 @@
 Security rules:
 - Only requests with Host 127.0.0.1:8765 or localhost:8765 are answered
   (blocks DNS-rebinding attacks from websites).
-- Routes that CHANGE something or fetch from the internet only work when the
-  request comes from the HUD page (Origin or Referer = http://localhost:5173).
+- Routes that CHANGE something, fetch from the internet or search the documents only
+  work when the request comes from the HUD page (Origin or Referer =
+  http://localhost:5173). Open to every page: GET /, /m/list, and /doc, which is a
+  plain link in the answers of the HUD.
 - Other websites cannot READ the answers: the CORS header is only sent to the HUD.
 
 Used by hwstats.py, the other helper_* modules and the optional hwstats_private.py.
@@ -13,10 +15,13 @@ Used by hwstats.py, the other helper_* modules and the optional hwstats_private.
 from __future__ import annotations
 
 import json
+import logging
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler
-from typing import Any
+from typing import Any, Protocol, TypedDict
+
+logger = logging.getLogger(__name__)
 
 PORT = 8765
 ALLOWED_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")  # the HUD page
@@ -31,7 +36,35 @@ ALLOWED_HOSTS = local_hosts(PORT)
 HELPER_URL = "http://127.0.0.1:%d" % PORT  # how other scripts on this PC reach it
 
 Handler = BaseHTTPRequestHandler
-Route = Callable[[Handler], Any]
+Route = Callable[[Handler], None]
+
+
+class ToolOutcome(Protocol):
+    """What a route needs from an openjarvis ToolResult. Not imported from there: the
+    wake service loads this file in a venv without the openjarvis package."""
+
+    content: str
+    success: bool
+
+
+class _Ok(TypedDict):
+    ok: bool
+
+
+class Reply(_Ok, total=False):
+    """A ready JSON answer. Failures always carry text; the rest depends on the route.
+    (Two classes: the wake service may run on a Python without NotRequired.)"""
+
+    text: str
+    keep: bool  # leave the text on the screen
+    url: str  # Tado login: the page to open
+    state: str  # Tado login: logged_in, waiting, failed or none
+    devices: Sequence[Mapping[str, object]]  # smart home: helper_smarthome.CardStatus
+    others: list[dict[str, str]]  # smart home: the devices the user noted down
+    error: str  # for HUD scripts that read this key
+
+
+Outcome = ToolOutcome | Reply
 
 
 def host_ok(h: Handler) -> bool:
@@ -81,18 +114,15 @@ def send(
 
 def need_trusted(h: Handler) -> bool:
     """For routes that change something: 403 unless the request is from the HUD."""
-    if trusted_origin(h) is None:
-        send(
-            h,
-            403,
-            {
-                "ok": False,
-                "text": "refused: request did not come from the HUD",
-                "error": "forbidden",
-            },
-        )
-        return False
-    return True
+    if trusted_origin(h) is not None:
+        return True
+    refusal: Reply = {
+        "ok": False,
+        "text": "refused: request did not come from the HUD",
+        "error": "forbidden",
+    }
+    send(h, 403, refusal)
+    return False
 
 
 def query(h: Handler) -> dict[str, str]:
@@ -104,11 +134,11 @@ def query(h: Handler) -> dict[str, str]:
 
 
 def tool_reply(
-    label: str, run: Callable[[], Any], max_chars: int | None = None
-) -> dict[str, Any]:
+    label: str, run: Callable[[], Outcome], max_chars: int | None = None
+) -> Reply:
     """{"ok", "text"} from a ToolResult; a crash becomes "<label> error: <type>".
 
-    run may also return a ready {"ok", "text"} dict (a request it refused itself).
+    run may also return a ready Reply, which is sent as it is.
     """
     try:
         result = run()
@@ -120,25 +150,25 @@ def tool_reply(
             "text": text[:max_chars] if max_chars else text,
         }
     except Exception as exc:  # the HUD shows the text; it must never see a stack trace
+        logger.exception("%s request failed", label)
         return {"ok": False, "text": "%s error: %s" % (label, type(exc).__name__)}
 
 
 def trusted_tool_route(
     label: str,
-    call: Callable[[dict[str, str]], Any | dict[str, Any]],
+    call: Callable[[dict[str, str]], Outcome],
     max_chars: int | None = None,
 ) -> Route:
     """A HUD-only route that runs call(query) and answers with tool_reply.
 
-    call may return a ToolResult (wrapped by tool_reply) or a ready {"ok", "text"}
-    dict, for requests it refuses itself.
+    call may return a ToolResult (wrapped by tool_reply) or a ready Reply, for requests
+    it refuses itself and answers with other keys.
     """
 
     def route(h: Handler) -> None:
         if not need_trusted(h):
             return
         q = query(h)
-        reply = tool_reply(label, lambda: call(q), max_chars)
-        send(h, 200, reply)
+        send(h, 200, tool_reply(label, lambda: call(q), max_chars))
 
     return route

@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import copy
+import json
+import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from openjarvis.tools import hue_bridge
+from openjarvis.tools import hue_bridge, rag_cache
+
+# The scripts in tools/ are no package: the tests import them by their file name.
+TOOLS = Path(__file__).resolve().parents[2] / "tools"
+for folder in (str(TOOLS), str(TOOLS / "npu")):
+    if folder not in sys.path:
+        sys.path.append(folder)
 
 GROUPS = {
     "1": {
@@ -119,3 +128,49 @@ def bridge(monkeypatch: pytest.MonkeyPatch) -> FakeBridge:
     monkeypatch.setattr(hue_bridge.time, "sleep", lambda _s: None)
     monkeypatch.setattr(hue_bridge, "LOG_FILE", "/nonexistent-dir/hue-log.txt")
     return fake
+
+
+LIBRARY = [
+    ("Climate report.pdf", 0, "Sea levels rise as the climate warms.", [1.0, 0.0, 0.0]),
+    ("Climate report.pdf", 1, "Glaciers melt faster each decade.", [0.8, 0.6, 0.0]),
+    ("Cookbook.pdf", 0, "Bake the bread at 220 degrees.", [0.0, 0.0, 1.0]),
+]
+
+
+@pytest.fixture
+def library(tmp_path, monkeypatch):
+    """A Big RAG folder with one shard, and an empty cache folder."""
+    np = pytest.importorskip("numpy")
+    src, out = tmp_path / "Big-RAG", tmp_path / "Big-RAG-cache"
+    shard = src / "shard_000"
+    shard.mkdir(parents=True)
+    items = [
+        {
+            "vector": v,
+            "metadata": {
+                "text": t,
+                "fileName": f,
+                "filePath": "C:/docs/" + f,
+                "chunkIndex": c,
+            },
+        }
+        for f, c, t, v in LIBRARY
+    ]
+    (shard / "index.json").write_text(json.dumps({"items": items}), encoding="utf-8")
+    monkeypatch.setattr(rag_cache, "SRC", str(src))
+    monkeypatch.setattr(rag_cache, "OUT", str(out))
+    rag_cache._loaded.forget()
+    monkeypatch.setattr(
+        rag_cache,
+        "embed_query",
+        lambda text, timeout=60.0: np.array([1.0, 0.0, 0.0], dtype=np.float32),
+    )
+    return shard
+
+
+@pytest.fixture
+def empty_library(tmp_path, monkeypatch):
+    """No Big RAG index, so nothing is cached either."""
+    monkeypatch.setattr(rag_cache, "SRC", str(tmp_path / "none"))
+    monkeypatch.setattr(rag_cache, "OUT", str(tmp_path / "cache"))
+    rag_cache._loaded.forget()

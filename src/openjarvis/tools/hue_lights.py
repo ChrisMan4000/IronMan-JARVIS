@@ -6,14 +6,11 @@ from typing import Any
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
-from openjarvis.tools import tool_reply
-from openjarvis.tools import hue_bridge
+from openjarvis.tools import hue_bridge, tool_reply
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 
 TOOL_NAME = "hue_lights"
-
-
-_fail = tool_reply.failure_for(TOOL_NAME)
+_reply = tool_reply.reply_for(TOOL_NAME)
 
 
 def _light_label(light_id: Any, lights: dict[str, dict[str, Any]]) -> str:
@@ -58,11 +55,10 @@ class HueLightsTool(BaseTool):
             category="smart-home",
         )
 
+    @tool_reply.errors_as_replies(
+        TOOL_NAME, "Hue bridge error", hue_bridge.KNOWN_ERRORS
+    )
     def execute(self, **params: Any) -> ToolResult:
-        try:
-            report = room_report(
-                hue_bridge.request("/groups"), hue_bridge.request("/lights")
-            )
-        except Exception as e:  # any bridge/network problem becomes a short tool reply
-            return _fail("Hue bridge error: %s" % hue_bridge.error_text(e))
-        return ToolResult(tool_name=TOOL_NAME, content=report, success=True)
+        return _reply(
+            room_report(hue_bridge.request("/groups"), hue_bridge.request("/lights"))
+        )

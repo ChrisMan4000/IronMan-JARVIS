@@ -21,6 +21,7 @@ from openjarvis.tools.hue_lights import HueLightsTool
 from openjarvis.tools.hue_set import HueSetTool
 
 TOOL_NAME = "hue"
+_reply = tool_reply.reply_for(TOOL_NAME)
 
 # action -> (tool class, parameters passed on)
 _ACTIONS = {
@@ -30,8 +31,6 @@ _ACTIONS = {
     "all": (HueAllSetTool, ("state",)),
     "lamp": (HueLightTool, ("light", "room", "state", "brightness", "color", "kelvin")),
 }
-
-_fail = tool_reply.failure_for(TOOL_NAME)
 
 
 @ToolRegistry.register(TOOL_NAME)
@@ -68,8 +67,8 @@ class HueTool(BaseTool):
     def execute(self, **params: Any) -> ToolResult:
         action = str(params.get("action", "")).strip().lower()
         if action not in _ACTIONS:
-            return _fail("action must be one of: %s." % ", ".join(_ACTIONS))
+            return _reply("action must be one of: %s." % ", ".join(_ACTIONS), ok=False)
         cls, keys = _ACTIONS[action]
         sub = {k: params[k] for k in keys if params.get(k) not in (None, "")}
         res = cls().execute(**sub)
-        return ToolResult(tool_name=TOOL_NAME, content=res.content, success=res.success)
+        return _reply(res.content, res.success)

@@ -1,4 +1,5 @@
-"""Model control for the HUD: /m/list, /m/set, /m/load, plus the capability check.
+"""LM Studio for the HUD: the loaded model, model control (/m/list, /m/set, /m/load)
+and the capability check.
 
 Saved per model in ~/.openjarvis: hud-model-settings.json (reasoning, thinking,
 context) and hud-model-caps.json (does the model react to the reasoning / thinking
@@ -9,33 +10,35 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import subprocess  # nosec B404 - only LM Studio's lms, by its full path (helper_stats.program)
+import subprocess  # nosec B404 - only LM Studio's lms, by its full path (helper_runtime.program)
 import threading
 import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any
+from pathlib import Path
+from typing import Any, TypedDict, cast
 
 from helper_http import Handler, need_trusted, query, send
-from helper_stats import (
+from helper_live import live
+from helper_runtime import (
     BYTES_PER_GB,
-    JARVIS_DIR,
-    LMSTUDIO_MODELS_URL,
     NO_WINDOW,
     every,
-    live,
     program,
+    write_json_atomic,
 )
+
+from openjarvis.tools import jarvis_home
 
 logger = logging.getLogger(__name__)
 
-SETTINGS_PATH = os.path.join(JARVIS_DIR, "hud-model-settings.json")
-CAPS_PATH = os.path.join(JARVIS_DIR, "hud-model-caps.json")
-SET_DEFAULTS = {"reasoning": False, "thinking": False, "context": 8192}
+SETTINGS_PATH = jarvis_home.path("hud-model-settings.json")
+CAPS_PATH = jarvis_home.path("hud-model-caps.json")
 CONTEXT_RANGE = (1024, 1048576)
+MODELS_URL = "http://localhost:1234/api/v0/models"
 CHAT_URL = "http://localhost:1234/v1/chat/completions"
+CHANGES = ("set", "load")  # /m/<op> that change something: only from the HUD
 PROBE_QUESTION = "What is 17 times 23? Answer with the number only."
 PROBE_RETRY_AFTER = 300  # seconds before a failed capability check is tried again
 
@@ -59,23 +62,52 @@ class _ModelWork:
 work = _ModelWork()
 
 
+class ModelSettings(TypedDict):
+    """What the HUD can set for one model."""
+
+    reasoning: bool
+    thinking: bool
+    context: int  # tokens
+
+
+SET_DEFAULTS: ModelSettings = {"reasoning": False, "thinking": False, "context": 8192}
+
+
+class ModelChanges(TypedDict, total=False):
+    """The settings one /m/set request names."""
+
+    reasoning: bool
+    thinking: bool
+    context: int
+
+
 # ----------------------------------------------------------------- saved json files
-def _read_json(path: str) -> dict[str, Any]:
+def _read_for_change(path: Path) -> dict[str, Any]:
+    """The saved entries, {} on the first run. Raises OSError or ValueError when the
+    file is there but cannot be read: writing it back would lose the other models."""
     try:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):  # first run, or a damaged file: start empty
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError("%s is damaged" % path.name) from exc
+    if not isinstance(data, dict):
+        raise ValueError("%s is damaged" % path.name)
+    return data
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    """The saved entries for showing them; {} when the file cannot be read."""
+    try:
+        return _read_for_change(path)
+    except (OSError, ValueError) as exc:
+        logger.debug("%s cannot be read: %s", path, exc)
         return {}
 
 
-def _write_json_atomic(path: str, data: dict[str, Any]) -> None:
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
-    os.replace(tmp, path)
-
-
-def read_settings() -> dict[str, Any]:
+def all_model_settings() -> dict[str, Any]:
     return _read_json(SETTINGS_PATH)
 
 
@@ -83,33 +115,45 @@ def read_caps() -> dict[str, Any]:
     return _read_json(CAPS_PATH)
 
 
-def get_setting(model: str) -> dict[str, Any]:
-    d = dict(SET_DEFAULTS)
-    d.update(read_settings().get(model, {}))
-    return d
+def _caps_for_change() -> dict[str, Any]:
+    """The saved capability checks. A damaged file starts empty: unlike settings they
+    can be measured again. Raises OSError when the file cannot be opened now."""
+    try:
+        return _read_for_change(CAPS_PATH)
+    except ValueError as exc:
+        logger.warning("%s, checking the models again", exc)
+        return {}
 
 
-def put_setting(model: str, **kw: Any) -> dict[str, Any]:
-    """Save per-model settings (reasoning, thinking, context) atomically."""
+def _with_defaults(saved: dict[str, Any], model: str) -> ModelSettings:
+    return cast(ModelSettings, {**SET_DEFAULTS, **saved.get(model, {})})
+
+
+def model_settings(model: str) -> ModelSettings:
+    return _with_defaults(all_model_settings(), model)
+
+
+def save_model_settings(model: str, changes: ModelChanges) -> ModelSettings:
+    """Save changed settings of one model; returns all of its settings."""
     with _set_lock:
-        every_model = read_settings()
-        cur = dict(SET_DEFAULTS)
-        cur.update(every_model.get(model, {}))
-        cur.update(kw)
+        every_model = _read_for_change(SETTINGS_PATH)
+        cur: ModelSettings = {**_with_defaults(every_model, model), **changes}
         every_model[model] = cur
-        _write_json_atomic(SETTINGS_PATH, every_model)
+        write_json_atomic(SETTINGS_PATH, every_model)
         return cur
 
 
-def settings_from_query(q: dict[str, str]) -> dict[str, Any]:
+def settings_from_query(q: dict[str, str]) -> ModelChanges:
     """The /m/set changes present in the query (context is clamped to CONTEXT_RANGE)."""
-    kw: dict[str, Any] = {}
-    for switch in ("reasoning", "thinking"):
-        if switch in q:
-            kw[switch] = q[switch] == "1"
+    changes: ModelChanges = {}
+    if "reasoning" in q:
+        changes["reasoning"] = q["reasoning"] == "1"
+    if "thinking" in q:
+        changes["thinking"] = q["thinking"] == "1"
     if "context" in q:
-        kw["context"] = max(CONTEXT_RANGE[0], min(int(q["context"]), CONTEXT_RANGE[1]))
-    return kw
+        lowest, highest = CONTEXT_RANGE
+        changes["context"] = max(lowest, min(int(q["context"]), highest))
+    return changes
 
 
 # ------------------------------------------------------------------------ LM Studio
@@ -124,6 +168,11 @@ def _lms(*args: str, timeout: float) -> subprocess.CompletedProcess:
     )
 
 
+def _gigabytes(listed: dict[str, Any]) -> float:
+    """Size of one model in the lists of the lms tool."""
+    return round(listed["sizeBytes"] / BYTES_PER_GB, 1)
+
+
 def model_sizes() -> dict[str, float]:
     """modelKey -> size in GB from 'lms ls --json' (refreshed every 2 minutes)."""
     if time.time() - work.sizes_at > 120:
@@ -131,21 +180,20 @@ def model_sizes() -> dict[str, float]:
         try:
             listed = json.loads(_lms("ls", "--json", timeout=15).stdout)
             work.sizes = {
-                m["modelKey"]: round(m["sizeBytes"] / BYTES_PER_GB, 1)
+                m["modelKey"]: _gigabytes(m)
                 for m in listed
                 if m.get("modelKey") and m.get("sizeBytes")
             }
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             logger.debug("lms ls failed, keeping the last known sizes: %s", exc)
-            return work.sizes
     return work.sizes
 
 
 def list_models() -> list[dict[str, Any]]:
     """All LLMs known to LM Studio with state, context, size and saved settings."""
-    with urllib.request.urlopen(LMSTUDIO_MODELS_URL, timeout=5) as r:  # nosec B310 - fixed local URL
+    with urllib.request.urlopen(MODELS_URL, timeout=5) as r:  # nosec B310 - fixed local URL
         data = json.load(r).get("data", [])
-    caps, sizes = read_caps(), model_sizes()
+    settings, caps, sizes = all_model_settings(), read_caps(), model_sizes()
     out = []
     for m in data:
         if m.get("type") not in ("llm", "vlm"):
@@ -157,7 +205,7 @@ def list_models() -> list[dict[str, Any]]:
             "size_gb": sizes.get(m["id"]),
             "loaded_ctx": m.get("loaded_context_length"),
         }
-        row.update(get_setting(m["id"]))
+        row.update(_with_defaults(settings, m["id"]))
         c = caps.get(m["id"])
         row["caps"] = (
             {"reasoning": c["reasoning"], "thinking": c["thinking"]} if c else None
@@ -185,42 +233,92 @@ def start_load(mid: str) -> dict[str, Any]:
     with _load_lock:
         if work.loading:
             return {"error": "busy"}
-        ctx = get_setting(mid)["context"]
-        work.loading, work.error = (
-            mid,
-            None,
-        )  # set before the thread starts: no double load
+        ctx = model_settings(mid)["context"]
+        # Set before the thread starts, so a second request sees "busy".
+        work.loading, work.error = mid, None
     threading.Thread(target=_do_load, args=(mid, ctx), daemon=True).start()
     return {"loading": mid, "context": ctx}
+
+
+def model_reply(op: str, q: dict[str, str]) -> dict[str, Any]:
+    """The answer to /m/<op>. Changes are only accepted for models LM Studio lists."""
+    if op == "list":
+        return {"models": list_models(), "loading": work.loading, "error": work.error}
+    if op not in CHANGES:
+        return {"error": "unknown"}
+    mid = q.get("model", "")
+    if mid not in {m["id"] for m in list_models()}:
+        return {"error": "unknown model"}
+    if op == "set":
+        return dict(save_model_settings(mid, settings_from_query(q)))
+    return start_load(mid)
 
 
 def serve_model_api(h: Handler) -> None:
     """/m/list (read); /m/set and /m/load only from the HUD, only for known models."""
     op = urllib.parse.urlparse(h.path).path[len("/m/") :]
-    q = query(h)
-    if op in ("set", "load") and not need_trusted(h):
+    if op in CHANGES and not need_trusted(h):
         return
     try:
-        if op == "list":
-            res = {
-                "models": list_models(),
-                "loading": work.loading,
-                "error": work.error,
-            }
-        elif op in ("set", "load"):
-            mid = q.get("model", "")
-            if mid not in {m["id"] for m in list_models()}:
-                res = {"error": "unknown model"}
-            elif op == "set":
-                res = put_setting(mid, **settings_from_query(q))
-            else:
-                res = start_load(mid)
-        else:
-            res = {"error": "unknown"}
-    except Exception as e:
-        # LM Studio down or a bad number: the HUD shows the short text.
-        res = {"error": str(e)[:200]}
-    send(h, 200, res)
+        reply = model_reply(op, query(h))
+    except (OSError, ValueError) as exc:  # LM Studio is off, or context is no number
+        logger.debug("/m/%s failed: %s", op, exc)
+        reply = {"error": str(exc)[:200]}
+    except Exception as exc:  # the HUD shows the short text, the log keeps the rest
+        logger.exception("/m/%s failed", op)
+        reply = {"error": str(exc)[:200]}
+    send(h, 200, reply)
+
+
+# ------------------------------------------------------- the loaded model (GET /)
+@dataclass
+class _ModelSize:
+    """Size of the loaded model, remembered per model (unknown sizes asked again)."""
+
+    model: str | None = None
+    gb: float | None = None
+    asked_at: float = 0.0
+
+
+_size = _ModelSize()
+
+
+def model_size_gb(mid: str | None) -> float | None:
+    """Size of the loaded model in GB from 'lms ps --json' (cached per model)."""
+    if not mid:
+        return None
+    recent = time.time() - _size.asked_at < 30  # unknown sizes: ask again after 30 s
+    if _size.model == mid and (_size.gb is not None or recent):
+        return _size.gb
+    _size.model, _size.asked_at, _size.gb = mid, time.time(), None
+    try:
+        for m in json.loads(_lms("ps", "--json", timeout=10).stdout):
+            if m.get("identifier") == mid or m.get("modelKey") == mid:
+                _size.gb = _gigabytes(m)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+        logger.debug("lms ps failed, size unknown for now: %s", exc)
+        return None
+    return _size.gb
+
+
+def loaded_llm(models: list[dict[str, Any]]) -> str | None:
+    loaded = [
+        m["id"]
+        for m in models
+        if m.get("state") == "loaded" and m.get("type") in ("llm", "vlm")
+    ]
+    return loaded[0] if loaded else None
+
+
+def model_step() -> None:
+    """Which LLM is loaded in LM Studio, and its size."""
+    try:
+        with urllib.request.urlopen(MODELS_URL, timeout=4) as r:  # nosec B310 - fixed local URL
+            model = loaded_llm(json.load(r).get("data", []))
+    except (OSError, ValueError):  # LM Studio not running
+        model = None
+    live.set("model", model)
+    live.set("model_gb", model_size_gb(model))
 
 
 # ----------------------------------------------------------------- capability check
@@ -253,8 +351,12 @@ def switch_matters(off: tuple[int, bool], on: tuple[int, bool]) -> bool:
     return off[1] != on[1] or max(off[0], on[0]) >= 1.5 * max(1, min(off[0], on[0]))
 
 
-def probe_model(model: str) -> None:
-    """Test both switches (off and on) and save the result in hud-model-caps.json."""
+def probe_model(model: str) -> bool:
+    """Test both switches (off and on) and save the result in hud-model-caps.json.
+
+    False when the test did not work out: the model is busy or was unloaded in the
+    middle of it, or the file with the other results cannot be read.
+    """
     work.probing = model
     try:
         r_off = _probe_call(model, {"reasoning_effort": "none"})
@@ -272,16 +374,13 @@ def probe_model(model: str) -> None:
             },
         }
         with _caps_lock:
-            every_model = read_caps()
+            every_model = _caps_for_change()
             every_model[model] = res
-            _write_json_atomic(CAPS_PATH, every_model)
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        IndexError,
-    ) as exc:  # model busy or unloaded mid-test
+            write_json_atomic(CAPS_PATH, every_model)
+        return True
+    except (OSError, ValueError, KeyError, IndexError) as exc:
         logger.debug("capability check of %s failed: %s", model, exc)
+        return False
     finally:
         work.probing = None
 
@@ -296,14 +395,11 @@ def caps_step() -> None:
         or time.time() - work.probe_failed.get(m, 0) <= PROBE_RETRY_AFTER
     ):
         return
-    probe_model(m)
-    if m not in read_caps():
+    if not probe_model(m):
         work.probe_failed[m] = time.time()
 
 
 def start() -> None:
-    def delayed() -> None:
-        time.sleep(5)  # let the model loop find the loaded model first
-        every(5, caps_step)()
-
-    threading.Thread(target=delayed, daemon=True).start()
+    """Start both loops in the background."""
+    for loop in (every(3, model_step), every(5, caps_step)):
+        threading.Thread(target=loop, daemon=True).start()

@@ -6,28 +6,50 @@ reachable) with hue_bridge.room_verdict, the check hue_set uses too.
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
-from openjarvis.tools import tool_reply
-from openjarvis.tools import hue_bridge
+from openjarvis.tools import hue_bridge, tool_reply
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 
+logger = logging.getLogger(__name__)
+
 TOOL_NAME = "hue_all_set"
-
-# Per-room verdicts, in the order the summary line counts them (defined in hue_bridge).
-VERIFIED, PARTLY, UNCONFIRMABLE, FAILED = (
-    hue_bridge.VERIFIED,
-    hue_bridge.PARTLY,
-    hue_bridge.UNCONFIRMABLE,
-    hue_bridge.FAILED,
-)
-room_verdict = hue_bridge.room_verdict
+_reply = tool_reply.reply_for(TOOL_NAME)
 
 
-_fail = tool_reply.failure_for(TOOL_NAME)
+def _switch_rooms(rooms: list[tuple[str, str]], want_on: bool) -> set[str]:
+    """Switch every room; returns the ids the bridge accepted.
+
+    A refused room does not stop the others: it is reported as FAILED later.
+    """
+    accepted = set()
+    for gid, name in rooms:
+        try:
+            hue_bridge.set_room_power(gid, want_on)
+            accepted.add(gid)
+        except Exception:
+            logger.exception("Hue room %s was not switched", name)
+    return accepted
+
+
+def _summary(verdicts: list[str], want_on: bool) -> str:
+    """The first line of the reply: how many rooms ended in which verdict."""
+    return (
+        "Requested all rooms %s. %d verified, %d partly (some lights"
+        " unreachable), %d not confirmable (all lights unreachable),"
+        " %d failed."
+        % (
+            "on" if want_on else "off",
+            verdicts.count(hue_bridge.VERIFIED),
+            verdicts.count(hue_bridge.PARTLY),
+            verdicts.count(hue_bridge.UNCONFIRMABLE),
+            verdicts.count(hue_bridge.FAILED),
+        )
+    )
 
 
 @ToolRegistry.register(TOOL_NAME)
@@ -51,55 +73,30 @@ class HueAllSetTool(BaseTool):
             category="smart-home",
         )
 
+    @tool_reply.errors_as_replies(
+        TOOL_NAME, "Hue all set error", hue_bridge.KNOWN_ERRORS
+    )
     def execute(self, **params: Any) -> ToolResult:
-        hue_bridge.log_call(TOOL_NAME, params)
-        want_on = hue_bridge.power_state(params.get("state"))
-        if want_on is None:
-            return _fail("state must be on or off.")
-        state = "on" if want_on else "off"
-        try:
-            groups = hue_bridge.request("/groups")
-            rooms = [
-                (gid, g.get("name"), [str(x) for x in g.get("lights", [])])
-                for gid, g in groups.items()
-                if g.get("type") == "Room"
-            ]
-            if not rooms:
-                return _fail("No rooms found.")
-            sent = {}
-            for gid, _name, _ids in rooms:
-                try:
-                    hue_bridge.set_room_power(gid, want_on)
-                    sent[gid] = True
-                except Exception:
-                    # A refused room is reported as FAILED; the others still switch.
-                    sent[gid] = False
-            time.sleep(hue_bridge.ROOM_READ_BACK_DELAY)
-            lights = hue_bridge.request("/lights")
-            verdicts = [
-                room_verdict(name, ids, lights, sent[gid], want_on)
-                for gid, name, ids in rooms
-            ]
-            count = {
-                v: sum(1 for verdict, _line in verdicts if verdict == v)
-                for v in (VERIFIED, PARTLY, UNCONFIRMABLE, FAILED)
-            }
-            head = (
-                "Requested all rooms %s. %d verified, %d partly (some lights"
-                " unreachable), %d not confirmable (all lights unreachable),"
-                " %d failed."
-                % (
-                    state,
-                    count[VERIFIED],
-                    count[PARTLY],
-                    count[UNCONFIRMABLE],
-                    count[FAILED],
-                )
+        want_on = hue_bridge.required_power_state(params.get("state"))
+        groups = hue_bridge.request("/groups")
+        rooms = hue_bridge.rooms(groups)
+        if not rooms:
+            return _reply("No rooms found.", ok=False)
+        accepted = _switch_rooms(rooms, want_on)
+        if accepted:
+            hue_bridge.log_change(TOOL_NAME, params)
+        time.sleep(hue_bridge.ROOM_READ_BACK_DELAY)
+        lights = hue_bridge.request("/lights")
+        results = [
+            hue_bridge.room_verdict(
+                name,
+                [str(lid) for lid in groups[gid].get("lights", [])],
+                lights,
+                gid in accepted,
+                want_on,
             )
-            return ToolResult(
-                tool_name=TOOL_NAME,
-                content=head + "\n" + "\n".join(line for _verdict, line in verdicts),
-                success=(count[FAILED] == 0),
-            )
-        except Exception as e:  # any bridge/network problem becomes a short tool reply
-            return _fail("Hue all set error: %s" % hue_bridge.error_text(e))
+            for gid, name in rooms
+        ]
+        verdicts = [verdict for verdict, _line in results]
+        lines = [_summary(verdicts, want_on), *(line for _verdict, line in results)]
+        return _reply("\n".join(lines), ok=hue_bridge.FAILED not in verdicts)

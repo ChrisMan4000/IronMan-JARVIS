@@ -15,10 +15,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
-import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import ModuleType
 from typing import Any
 
@@ -29,14 +29,14 @@ except ImportError:
     sd = Model = None
 
 logger = logging.getLogger(__name__)
+HERE = Path(__file__).absolute().parent
 
 
 def _load_helper_http() -> ModuleType:
     """tools\\helper_http.py, loaded by its path: this service runs in its own venv
     (tools\\npu\\.venv) where the tools folder is not importable. Stdlib only."""
-    tools = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     spec = importlib.util.spec_from_file_location(
-        "jarvis_helper_http", os.path.join(tools, "helper_http.py")
+        "jarvis_helper_http", HERE.parent / "helper_http.py"
     )
     if spec is None or spec.loader is None:
         raise ImportError("tools\\helper_http.py not found")
@@ -54,15 +54,8 @@ COOLDOWN_SECONDS = 3.0  # after a wake, the next one counts only after this paus
 SAMPLE_RATE = 16000
 BLOCK = 1280  # samples per prediction (80 ms)
 WAKE_HOSTS = _helper_http.local_hosts(PORT)
-MODEL_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    ".venv",
-    "Lib",
-    "site-packages",
-    "openwakeword",
-    "resources",
-    "models",
-    "hey_jarvis_v0.1.onnx",
+MODEL_PATH = (
+    HERE / ".venv/Lib/site-packages/openwakeword/resources/models/hey_jarvis_v0.1.onnx"
 )
 
 
@@ -120,7 +113,7 @@ def listen() -> None:
     """Load the "Hey Jarvis" model and count wakes from the default microphone."""
     if sd is None or Model is None:
         raise RuntimeError("needs tools\\npu\\.venv (sounddevice, openwakeword)")
-    model = Model(wakeword_models=[MODEL_PATH], inference_framework="onnx")
+    model = Model(wakeword_models=[str(MODEL_PATH)], inference_framework="onnx")
     print("Ready. Say 'Hey Jarvis'. Ctrl+C stops. Address: http://127.0.0.1:%d" % PORT)
     last_wake = 0.0
     with sd.InputStream(

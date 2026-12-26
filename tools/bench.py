@@ -9,17 +9,16 @@ which the HUD shows. Run it with Jarvis running:
 from __future__ import annotations
 
 import json
-import os
 import time
 import urllib.request
+from pathlib import Path
 from typing import Any, TypedDict
 
 from helper_http import HELPER_URL
+from helper_runtime import BENCH_RESULT_FILE, JARVIS_DIR, write_json_atomic
 
-JARVIS_DIR = os.path.expanduser("~/.openjarvis")
-TOOL_LOG = os.path.join(JARVIS_DIR, "tool-calls.txt")
-RESULT_FILE = os.path.join(JARVIS_DIR, "bench-result.json")
-QUESTIONS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench.json")
+TOOL_LOG = JARVIS_DIR / "tool-calls.txt"
+QUESTIONS_FILE = Path(__file__).with_name("bench.json")
 CHAT_URL = "http://127.0.0.1:8000/v1/chat/completions"
 LOG_SETTLE_SECONDS = 1.5  # the server writes tool-calls.txt just after answering
 
@@ -121,9 +120,7 @@ def main() -> None:
             % (r["tool_ok"], r["expect_ok"], r["called"]),
         )
     out = summary(results, model)
-    with open(RESULT_FILE + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(out, f, indent=1)
-    os.replace(RESULT_FILE + ".tmp", RESULT_FILE)  # the HUD never reads half a file
+    write_json_atomic(BENCH_RESULT_FILE, out, indent=1)
     print("ACCURACY: %s%% (%d of %d)" % (out["accuracy"], out["passed"], out["total"]))
 
 

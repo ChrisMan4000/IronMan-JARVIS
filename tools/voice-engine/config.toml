@@ -34,9 +34,8 @@ delay_ms = 150                        # speaker -> mic delay guess (Sonos/HDMI i
 noise_suppression = true
 
 [tts]
-engine = "fast"                       # fast = Qwen3-TTS streaming (faster-qwen3-tts), qwen = official package (slow), sapi = Windows voice
+engine = "fast"                       # fast = Qwen3-TTS streaming (faster-qwen3-tts), sapi = Windows voice
 chunk_size = 8                        # fast: audio steps per chunk (smaller = earlier first sound)
-device = "cuda:0"
 start_voice = "jarvis"
 base_model = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"        # faster, a bit worse: Qwen/Qwen3-TTS-12Hz-0.6B-Base
 design_model = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"

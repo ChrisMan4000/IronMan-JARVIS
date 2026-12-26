@@ -1,195 +1,190 @@
-"""Qwen3-TTS with three voice kinds, plus a Windows SAPI fallback for quick tests.
-Note: the qwen-tts package makes audio per call (not token streaming). We call it per sentence,
-so the first sentence plays while the next is made. A call already running cannot be aborted;
-its audio is simply thrown away when an interrupt happened (generation id check)."""
+"""Qwen3-TTS with three voice kinds, plus a Windows SAPI fallback for quick tests."""
+
+from __future__ import annotations
+
+import os
+import tempfile
 import threading
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+import soundfile as sf
 
-from .config import ROOT
+from .config import ROOT, TtsConfig, VoiceSpec
+from .interfaces import Audio, AudioChunk, TextToSpeech
 
 LANG = {"de": "German", "en": "English"}
 
 
-class QwenTTS:
-    def __init__(self, cfg):
-        import torch
-        self.torch = torch
-        self.cfg = cfg
-        self.voices = cfg["voices"]
-        self.models = {}           # kind -> loaded model (only one kept in VRAM)
-        self.prompts = {}          # voice name -> clone prompt
-        self.lock = threading.Lock()
-        self.voice = None
-        self.set_voice(cfg.get("start_voice", "jarvis"))
-        self.synth("Ready.", "en")          # warm-up: first GPU call is always slow
-
-    def _model(self, which):
-        if which not in self.models:
-            for k in list(self.models):           # free VRAM before loading another checkpoint
-                del self.models[k]
-            self.torch.cuda.empty_cache()
-            from qwen_tts import Qwen3TTSModel
-            self.models[which] = Qwen3TTSModel.from_pretrained(
-                self.cfg[which + "_model"], device_map=self.cfg["device"],
-                dtype=self.torch.bfloat16, attn_implementation="sdpa")
-        return self.models[which]
-
-    def set_voice(self, name):
-        v = self.voices[name]
-        with self.lock:
-            if v["kind"] in ("design", "clone") and name not in self.prompts:
-                ref = ROOT / v["ref_audio"] if v["kind"] == "clone" else ROOT / "voices" / f"_{name}_design.wav"
-                if v["kind"] == "design" and not ref.exists():
-                    import soundfile as sf
-                    wavs, sr = self._model("design").generate_voice_design(
-                        text=v["ref_text"], language="English", instruct=v["instruct"])
-                    ref.parent.mkdir(exist_ok=True)
-                    sf.write(str(ref), wavs[0], sr)
-                if not ref.exists():
-                    raise FileNotFoundError(f"Voice '{name}': put your recording at {ref}")
-                rt = v.get("ref_text") or None
-                self.prompts[name] = self._model("base").create_voice_clone_prompt(
-                    ref_audio=str(ref), ref_text=rt, x_vector_only_mode=rt is None)
-            self._model("custom" if v["kind"] == "custom" else "base")
-            self.voice = name
-
-    def synth(self, text, lang="en"):
-        v = self.voices[self.voice]
-        language = LANG.get(lang, "Auto")
-        with self.lock:
-            if v["kind"] == "custom":
-                kw = {"instruct": v["instruct"]} if v.get("instruct") else {}
-                wavs, sr = self._model("custom").generate_custom_voice(
-                    text=text, language=language, speaker=v["speaker"], **kw)
-            else:
-                wavs, sr = self._model("base").generate_voice_clone(
-                    text=text, language=language, voice_clone_prompt=self.prompts[self.voice])
-        return np.asarray(wavs[0], dtype=np.float32), sr
-
-
 class SapiTTS:
-    """Windows built-in voice. No GPU, robotic, only to test the barge-in loop quickly."""
+    """Windows built-in voice. No GPU, robotic, only to test the barge-in loop quickly.
+    It has one way of speaking: style, temperature and chunk change nothing."""
 
-    def __init__(self, cfg):
-        self.voices = cfg["voices"]
+    def __init__(self, cfg: TtsConfig, voices: Mapping[str, VoiceSpec]) -> None:
+        self.voices = voices
         self.voice = cfg.get("start_voice", "jarvis")
+        self.style = ""
+        self.temperature = 0.0
+        self.chunk = 0
 
-    def set_voice(self, name):
+    def set_voice(self, name: str) -> None:
         self.voice = name
 
-    def synth(self, text, lang="en"):
-        import tempfile, os
-        import soundfile as sf
+    def stream(
+        self, text: str, lang: str = "en", mood_style: str = ""
+    ) -> Iterator[AudioChunk]:
+        yield self.synth(text, lang)
+
+    def synth(self, text: str, lang: str = "en") -> AudioChunk:
         import pyttsx3
+
         fd, path = tempfile.mkstemp(suffix=".wav")
         os.close(fd)
-        eng = pyttsx3.init()
-        eng.save_to_file(text, path)
-        eng.runAndWait()
-        data, sr = sf.read(path, dtype="float32")
-        os.remove(path)
+        try:
+            speaker = pyttsx3.init()
+            speaker.save_to_file(text, path)
+            speaker.runAndWait()
+            data, sr = sf.read(path, dtype="float32")
+        finally:
+            os.remove(path)
         return (data if data.ndim == 1 else data[:, 0]), sr
 
 
 class FastTTS:
-    """faster-qwen3-tts: same Qwen3-TTS models, CUDA graphs, REAL streaming (audio chunks while
-    generating). Stopping the loop between chunks stops the GPU work = true TTS cancel."""
+    """faster-qwen3-tts: CUDA graphs and real streaming (sound while generating).
+    Stopping the loop between chunks stops the GPU work = true TTS cancel."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg: TtsConfig, voices: Mapping[str, VoiceSpec]) -> None:
         import torch
+
         self.torch = torch
-        self.cfg = cfg
-        self.voices = cfg["voices"]
-        self.models = {}
-        self.refs = {}             # voice -> (wav path, ref_text)
+        self.checkpoints = {
+            "base": cfg["base_model"],
+            "design": cfg["design_model"],
+            "custom": cfg["custom_model"],
+        }
+        self.voices = voices
+        self.models: dict[str, Any] = {}  # only one kept in GPU memory
+        self.refs: dict[str, tuple[str, str]] = {}  # voice -> (wav path, its words)
         self.lock = threading.Lock()
         self.chunk = int(cfg.get("chunk_size", 8))
-        self.style = ""            # e.g. "Speak in a very dramatic, theatrical way."
-        self.mood_style = ""       # per answer, from the HUD (VOICE FOLLOWS); a chosen style wins
+        self.style = ""  # e.g. "Speak in a very dramatic, theatrical way."
         self.temperature = 0.9
-        # clones of your clips: 0.7 keeps one voice from sentence to sentence (measured 2026-12-17 on 18 sentences:
-        # pitch spread between sentences 46 Hz at 0.9, 25 Hz at 0.7 with a clean single-take clip)
+        # Clones of your clips: 0.7 keeps one voice from sentence to sentence
+        # (pitch spread between sentences 46 Hz at 0.9, 25 Hz at 0.7).
         self.clone_temperature = 0.7
-        self.voice = None
+        self.voice = ""
         self.set_voice(cfg.get("start_voice", "jarvis"))
-        for _ in self.stream("Ready.", "en"):
-            pass                   # warm-up
+        self.synth("Ready.", "en")  # warm-up: the first GPU call is always slow
 
-    def _model(self, which):
+    def _model(self, which: str) -> Any:
         if which not in self.models:
-            for k in list(self.models):
-                del self.models[k]
+            self.models.clear()
             self.torch.cuda.empty_cache()
             from faster_qwen3_tts import FasterQwen3TTS
-            self.models[which] = FasterQwen3TTS.from_pretrained(self.cfg[which + "_model"])
+
+            checkpoint = self.checkpoints[which]
+            self.models[which] = FasterQwen3TTS.from_pretrained(checkpoint)
         return self.models[which]
 
-    def _key(self, name):
-        return name
+    def _styled_design(self, voice: VoiceSpec) -> bool:
+        """A designed voice with a style speaks straight from the VoiceDesign model
+        (description + style): a clone of a styled clip loses the style."""
+        return voice["kind"] == "design" and bool(self.style)
 
-    def _styled_design(self, v):
-        """A designed voice with a style speaks straight from the VoiceDesign model (description + style).
-        2026-12-17: the old way baked the style into the cached clip and cloned that clip with the Base model;
-        measured on the RTX 5090, the clone lost the style (same length for 'very fast' and 'very slowly')."""
-        return v["kind"] == "design" and bool(self.style)
+    def _reference_clip(self, name: str, voice: VoiceSpec) -> Path:
+        """The recording to clone. A designed voice makes its own, once."""
+        if voice["kind"] == "clone":
+            ref = ROOT / voice["ref_audio"]  # an absolute path stays as it is
+        else:
+            ref = ROOT / "voices" / f"_{name}_design.wav"
+            if not ref.exists():
+                self._make_design_clip(voice, ref)
+        if not ref.exists():
+            raise FileNotFoundError(f"Voice '{name}': put your recording at {ref}")
+        return ref
 
-    def set_voice(self, name):
-        v = self.voices[name]
-        key = self._key(name)
+    def _make_design_clip(self, voice: VoiceSpec, ref: Path) -> None:
+        wavs, sr = self._model("design").generate_voice_design(
+            text=voice["ref_text"], instruct=voice["instruct"], language="English"
+        )
+        ref.parent.mkdir(exist_ok=True)
+        sf.write(str(ref), np.asarray(wavs[0]).reshape(-1), sr)
+
+    def _remember_ref(self, name: str, voice: VoiceSpec) -> None:
+        ref = self._reference_clip(name, voice)
+        self.refs[name] = (str(ref), voice.get("ref_text") or "")
+
+    def set_voice(self, name: str) -> None:
+        voice = self.voices[name]
         with self.lock:
-            if self._styled_design(v):
+            if self._styled_design(voice):
                 self._model("design")
-                self.voice = name
-                return
-            if v["kind"] in ("design", "clone") and key not in self.refs:
-                ref = Path(v["ref_audio"]) if v["kind"] == "clone" else ROOT / "voices" / f"_{key}_design.wav"
-                if not ref.is_absolute():
-                    ref = ROOT / ref
-                if v["kind"] == "design" and not ref.exists():
-                    import soundfile as sf
-                    wavs, sr = self._model("design").generate_voice_design(
-                        text=v["ref_text"], instruct=v["instruct"], language="English")
-                    ref.parent.mkdir(exist_ok=True)
-                    sf.write(str(ref), np.asarray(wavs[0]).reshape(-1), sr)
-                if not ref.exists():
-                    raise FileNotFoundError(f"Voice '{name}': put your recording at {ref}")
-                self.refs[key] = (str(ref), v.get("ref_text") or "")
-            self._model("custom" if v["kind"] == "custom" else "base")
+            elif voice["kind"] == "custom":
+                self._model("custom")
+            else:
+                self._remember_ref(name, voice)
+                self._model("base")
             self.voice = name
 
-    def stream(self, text, lang="en"):
-        v = self.voices[self.voice]
-        language = LANG.get(lang, "English")
+    def _start(self, text: str, language: str, mood_style: str) -> Any:
+        """Start the model that speaks the current voice; returns its generator."""
+        voice = self.voices[self.voice]
+        if self._styled_design(voice):
+            return self._model("design").generate_voice_design_streaming(
+                text=text,
+                instruct=voice["instruct"] + " " + self.style,
+                language=language,
+                chunk_size=self.chunk,
+                temperature=self.temperature,
+            )
+        if voice["kind"] == "custom":
+            # a style chosen in the settings wins over the mood of one answer
+            wishes = (voice.get("instruct"), self.style or mood_style)
+            return self._model("custom").generate_custom_voice_streaming(
+                text=text,
+                speaker=voice["speaker"],
+                language=language,
+                instruct=" ".join(w for w in wishes if w) or None,
+                chunk_size=self.chunk,
+                temperature=self.temperature,
+            )
+        if self.voice not in self.refs:  # was chosen with a style, now without one
+            self._remember_ref(self.voice, voice)
+        ref, ref_text = self.refs[self.voice]
+        return self._model("base").generate_voice_clone_streaming(
+            text=text,
+            language=language,
+            ref_audio=ref,
+            ref_text=ref_text,
+            xvec_only=not ref_text,
+            chunk_size=self.chunk,
+            append_silence=False,
+            temperature=self.clone_temperature,
+        )
+
+    def stream(
+        self, text: str, lang: str = "en", mood_style: str = ""
+    ) -> Iterator[AudioChunk]:
         with self.lock:
-            if self._styled_design(v):
-                gen = self._model("design").generate_voice_design_streaming(
-                    text=text, instruct=v["instruct"] + " " + self.style, language=language,
-                    chunk_size=self.chunk, temperature=self.temperature)
-            elif v["kind"] == "custom":
-                ins = " ".join(x for x in (v.get("instruct"), self.style or self.mood_style) if x) or None
-                gen = self._model("custom").generate_custom_voice_streaming(
-                    text=text, speaker=v["speaker"], language=language, instruct=ins,
-                    chunk_size=self.chunk, temperature=self.temperature)
-            else:
-                ref, rt = self.refs[self._key(self.voice)]
-                gen = self._model("base").generate_voice_clone_streaming(
-                    text=text, language=language, ref_audio=ref, ref_text=rt, xvec_only=not rt,
-                    chunk_size=self.chunk, append_silence=False, temperature=self.clone_temperature)
+            chunks = self._start(text, LANG.get(lang, "English"), mood_style)
             try:
-                for audio, sr, _ in gen:
+                for audio, sr, _ in chunks:
                     yield np.asarray(audio, dtype=np.float32).reshape(-1), sr
             finally:
-                gen.close()
+                chunks.close()
 
-    def synth(self, text, lang="en"):
-        parts, sr = [], 24000
-        for a, sr in self.stream(text, lang):
-            parts.append(a)
+    def synth(self, text: str, lang: str = "en") -> AudioChunk:
+        parts: list[Audio] = []
+        sr = 24000
+        for audio, sr in self.stream(text, lang):
+            parts.append(audio)
         return (np.concatenate(parts) if parts else np.zeros(1, np.float32)), sr
 
 
-def make(cfg):
-    e = cfg.get("engine")
-    return SapiTTS(cfg) if e == "sapi" else QwenTTS(cfg) if e == "qwen" else FastTTS(cfg)
+def make_tts(cfg: TtsConfig, voices: Mapping[str, VoiceSpec]) -> TextToSpeech:
+    if cfg.get("engine") == "sapi":
+        return SapiTTS(cfg, voices)
+    return FastTTS(cfg, voices)

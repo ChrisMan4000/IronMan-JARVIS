@@ -579,6 +579,11 @@ def serve(
     except Exception as exc:
         logger.debug("Speech backend discovery failed: %s", exc)
 
+    # IronMan J.A.R.V.I.S.: errors of the speech routes also go to a file
+    from openjarvis.speech import voice_log
+
+    voice_log.start()
+
     # Create app
     from openjarvis.server.app import create_app
 

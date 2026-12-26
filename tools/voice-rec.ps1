@@ -4,7 +4,7 @@
 # Read-only: it changes nothing. The rules live in tools\jarvis-common.ps1 (Get-VoiceRecommendation), shared with tools\voice-setup.ps1.
 #   powershell -File voice-rec.ps1 -Out <file> -LlmGB <size of the chosen language model, -1 = guess>
 # Lines written to -Out:
-#   HW|<gpuGB>|<ramGB>|<nvidia 0/1>|<arm 0/1>   WHISPER|<size>   VOICE|<kokoro or chatterbox>   FREE|<GB of graphics memory left>
+#   HW|<gpuGB>|<ramGB>|<nvidia 0/1>|<arm 0/1>   WHISPER|<size>   VOICE|<kokoro, chatterbox or chatterbox-turbo>   FREE|<GB of graphics memory left>
 #   WOPT|<size>|<download GB>|<graphics memory GB>|<note>   one line per Whisper size, in order
 param([Parameter(Mandatory = $true)][string]$Out, [double]$LlmGB = -1)
 # the wizard copies jarvis-common.ps1 next to this file

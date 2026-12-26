@@ -21,7 +21,7 @@ except ImportError:
     np = None
 
 from openjarvis.core.registry import MemoryRegistry
-from openjarvis.tools import rag_cache
+from openjarvis.tools import lmstudio_embeddings
 from openjarvis.tools.storage._stubs import RetrievalResult
 from openjarvis.tools.storage.dense import DenseMemory
 from openjarvis.tools.storage.embeddings import Embedder
@@ -31,10 +31,7 @@ logger = logging.getLogger(__name__)
 
 
 class LMStudioEmbedder(Embedder):
-    """Embeddings from LM Studio's embedding model, through rag_cache.embed_batch.
-
-    The endpoint and the model name live only in openjarvis.tools.rag_cache.
-    """
+    """Embeddings from LM Studio's embedding model, normalized, in batches."""
 
     BATCH_SIZE = 16  # texts per request
 
@@ -51,7 +48,7 @@ class LMStudioEmbedder(Embedder):
         rows: list[list[float]] = []
         for i in range(0, len(texts), self.BATCH_SIZE):
             batch = texts[i : i + self.BATCH_SIZE]
-            rows.extend(rag_cache.embed_batch(batch, self._timeout))
+            rows.extend(lmstudio_embeddings.embed_batch(batch, self._timeout))
         arr = np.asarray(rows, dtype=np.float32)
         norms = np.linalg.norm(arr, axis=1, keepdims=True)
         arr = arr / np.where(norms == 0, 1.0, norms)
@@ -61,7 +58,8 @@ class LMStudioEmbedder(Embedder):
     def dim(self) -> int:
         """Vector size (asks LM Studio once with a short probe text)."""
         if self._dim is None:
-            self._dim = len(rag_cache.embed_batch(["probe"], self._timeout)[0])
+            probe = lmstudio_embeddings.embed_batch(["probe"], self._timeout)
+            self._dim = len(probe[0])
         return self._dim
 
 

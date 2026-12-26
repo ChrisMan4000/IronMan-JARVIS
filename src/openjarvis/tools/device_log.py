@@ -7,12 +7,13 @@ convenience: a log that cannot be written never stops a device change.
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
 
-def append_change(path: str, text: str) -> bool:
+def append_change(path: str | os.PathLike[str], text: str) -> bool:
     """Append "<YYYY-mm-dd HH:MM:SS> <text>" to the log file at path.
 
     Returns False (and the device change goes on) when the file cannot be written.

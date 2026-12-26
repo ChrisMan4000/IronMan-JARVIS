@@ -3,7 +3,7 @@
 # and writes frontend\public\hud-home.js (this PC only, never in git). Without it the HUD shows London.
 # Change the city any time:
 #   powershell -ExecutionPolicy Bypass -File tools\set-home-city.ps1 -City "London"
-# Exit codes: 0 done or skipped, 1 city not found / no internet (the HUD keeps its current city).
+# Exit codes: 0 done or skipped, 1 city not found, no internet or hud-home.js not writable (the HUD keeps its current city).
 param(
   [string]$City = '',
   [switch]$NoAsk   # the installer wizard already asked: never prompt
@@ -11,7 +11,7 @@ param(
 . (Join-Path $PSScriptRoot 'jarvis-common.ps1')
 $Repo = Split-Path $PSScriptRoot -Parent
 $Out = Join-Path $Repo 'frontend\public\hud-home.js'
-$Saved = Join-Path $env:USERPROFILE '.openjarvis\home-city.txt'   # remembered for the next install (pre-filled answer)
+$Saved = Join-Path $JarvisConfigDir 'home-city.txt'   # remembered for the next install (pre-filled answer)
 
 $City = ($City -replace '["<>]', '').Trim()
 if (-not $City -and -not (Test-Path $Out) -and (Test-Path $Saved)) { try { $City = ((Get-Content $Saved -Raw -Encoding UTF8) -replace '["<>]', '').Trim() } catch { $City = '' } }   # reinstall: the city of the last install
@@ -38,9 +38,13 @@ $tz = ([string]$hit.timezone) -replace '[^A-Za-z0-9_/+-]', ''
 if (-not $tz) { $tz = 'UTC' }
 $js = "/* Home city of the HUD (ATMOSPHERICS weather, world-map home point). Written by tools\set-home-city.ps1; this PC only. */`r`n" +
       "window.HOME_CFG={name:`"$name`",lat:$lat,lon:$lon,tz:`"$tz`"};`r`n"
-$utf8 = New-Object Text.UTF8Encoding $false
-[IO.File]::WriteAllText($Out, $js, $utf8)
-try { New-Item -ItemType Directory -Force (Split-Path $Saved) | Out-Null; [IO.File]::WriteAllText($Saved, $City, $utf8) } catch { Write-JarvisLog "set-home-city: $Saved not writable: $($_.Exception.Message)" }
+try { [IO.File]::WriteAllText($Out, $js, $JarvisUtf8) }
+catch {
+  Write-Host "  The home city could not be saved in $Out ($($_.Exception.Message)). The HUD keeps its current city." -ForegroundColor Yellow
+  Write-JarvisLog "set-home-city: $Out not writable: $($_.Exception.Message)"
+  exit 1
+}
+try { New-Item -ItemType Directory -Force (Split-Path $Saved) | Out-Null; [IO.File]::WriteAllText($Saved, $City, $JarvisUtf8) } catch { Write-JarvisLog "set-home-city: $Saved not writable: $($_.Exception.Message)" }
 $where = @($hit.admin1, $hit.country) | Where-Object { $_ }
 Write-Host ("  Home city: {0} ({1}), {2}, {3}, time zone {4}. Reload the HUD (Ctrl+F5) to see it." -f $name, ($where -join ', '), $lat, $lon, $tz) -ForegroundColor Green
 exit 0

@@ -5,7 +5,7 @@
 *Tony Stark had a billion dollars and a genius brain. I had a Claude chat and about 120 hours.*
 
 ![The IronMan J.A.R.V.I.S. HUD](docs/images/hud-screenshot.png)
-<sub>The HUD v1.66 at 5120x1440. Click the image to see it full size.</sub>
+<sub>The HUD v1.67 at 5120x1440. Click the image to see it full size.</sub>
 
 ![The same HUD, with an orange box on every panel telling you what it shows and where its data comes from](docs/images/hud-annotated.png)
 <sub>Every orange box says what that panel shows and where it gets its data.</sub>
@@ -25,10 +25,10 @@
 > <i>🏹 Local AI is a [countervailing technology](https://www.lesswrong.com/posts/TuBYwefHQLDXttwdP/countervailing-technologies) (Samuele Marro): it moves power back towards the little guy. Nobody can switch it off, charge for it or read along. Jarvis is my little crossbow.</i>
 
 - I am **not a developer**. This is my **first GitHub project**, **vibe coded** in about **28 days**, first in the free Claude chat, later in a paid plan.
-- Then Claude cleaned up the code with [desloppify](https://github.com/peteromallet/desloppify), a code-quality scanner for AI-written code: shared helpers instead of copies, clearer names, safer scripts and about 260 automatic tests (score went from 18 to 86) out of 100).
+- Then Claude cleaned up the code with [desloppify](https://github.com/peteromallet/desloppify), a code-quality scanner for AI-written code: shared helpers instead of copies, clearer names, safer scripts and about 1,000 automatic tests. The score went from 18 to 86 out of 100 (average of Python 87.9, HUD 84.6 and PowerShell 86.2).
 
   <p align="center">
-    <a href="docs/images/desloppify-scorecard.png"><img src="docs/images/desloppify-scorecard.png" alt="desloppify scorecard for IronMan-JARVIS: score 77.5, strict 70.2" width="600"></a>
+    <a href="docs/images/desloppify-scorecard.png"><img src="docs/images/desloppify-scorecard.png" alt="desloppify scorecard for IronMan-JARVIS: score 86.2" width="600"></a>
   </p>
 - It runs great on my PC (Nvidia RTX 5090, Intel Core Ultra 9, 64GB RAM and SSD on Win11). It adapts the models and tools to your specific hardware, so a decent laptop should run it as well with a lighter model.
 - Be nice. Open an issue if something breaks and tell me what you saw.

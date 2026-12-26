@@ -7,7 +7,7 @@ plain-language changes, read-back) is oxxify_vent.py.
 from __future__ import annotations
 
 import socket
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 PORT = 4000
 DEFAULT_ID = "DEFAULT_DEVICEID"
@@ -42,7 +42,15 @@ MODES = {0: "ventilation", 1: "heat recovery", 2: "supply air"}
 TIMERS = {0: "off", 1: "night", 2: "party"}
 ALARMS = {0: "none", 1: "alarm", 2: "warning"}
 
-Answer = tuple[str, str, dict[int, bytes]]  # (ip, device id, {param: value bytes})
+Params = dict[int, bytes]  # parameter number -> value bytes
+
+
+class Packet(NamedTuple):
+    """One answer of a unit."""
+
+    device_id: str
+    function: int
+    params: Params
 
 
 class AuthError(Exception):
@@ -79,9 +87,9 @@ def build_packet(dev_id: str, pwd: str, func: int, data: bytes) -> bytes:
     return b"\xfd\xfd" + body + bytes([checksum & 0xFF, checksum >> 8])
 
 
-def _decode_params(data: bytes) -> dict[int, bytes]:
+def _decode_params(data: bytes) -> Params:
     """Parameter block -> {param: value bytes} (0xFF page, 0xFE size, 0xFD skip)."""
-    out: dict[int, bytes] = {}
+    out: Params = {}
     i, page, size = 0, 0, 1
     while i < len(data):
         b = data[i]
@@ -100,19 +108,22 @@ def _decode_params(data: bytes) -> dict[int, bytes]:
     return out
 
 
-def parse_packet(raw: bytes) -> tuple[str, int, dict[int, bytes]] | None:
-    """(device id, function, {param: bytes}), or None for a broken or foreign answer."""
+def parse_packet(raw: bytes) -> Packet | None:
+    """The answer in these bytes, or None for a broken or foreign one."""
     if len(raw) < 8 or raw[0] != 0xFD or raw[1] != 0xFD:
         return None
     if (sum(raw[2:-2]) & 0xFFFF) != raw[-2] | (raw[-1] << 8):
         return None
-    i = 3
-    n = raw[i]
-    dev_id = raw[i + 1 : i + 1 + n].decode(errors="replace")
-    i += 1 + n
-    i += 1 + raw[i]  # skip the password echo
-    func = raw[i]
-    return dev_id, func, _decode_params(raw[i + 1 : -2])
+    try:
+        i = 3
+        n = raw[i]
+        dev_id = raw[i + 1 : i + 1 + n].decode(errors="replace")
+        i += 1 + n
+        i += 1 + raw[i]  # skip the password echo
+        func = raw[i]
+        return Packet(dev_id, func, _decode_params(raw[i + 1 : -2]))
+    except IndexError:  # a length field points past the end
+        return None
 
 
 def probe(
@@ -128,53 +139,44 @@ def probe(
             return None
 
 
-def udp_request(
-    ip: str,
-    dev_id: str,
-    pwd: str,
-    func: int,
-    data: bytes,
-    timeout: float = 2.0,
-    broadcast: bool = False,
-) -> list[Answer]:
-    """Send a request; return the readable answers (one unit, or all on broadcast).
+def request(
+    ip: str, dev_id: str, pwd: str, func: int, data: bytes, timeout: float = 2.0
+) -> Params | None:
+    """Send one request to one unit; None when it stays silent or sends no values.
 
-    Raises AuthError when a single unit refuses the password. Silence is an empty list.
+    Raises AuthError when the unit refuses the password.
     """
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        if broadcast:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        s.settimeout(timeout)
-        s.sendto(build_packet(dev_id, pwd, func, data), (ip, PORT))
-        answers: list[Answer] = []
-        while True:
-            try:
-                raw, addr = s.recvfrom(1024)
-            except socket.timeout:
-                break
-            reply = parse_packet(raw)
-            if reply:
-                if reply[1] == F_AUTH_FAIL and not broadcast:
-                    raise AuthError("wrong password")
-                if reply[1] == F_RESPONSE:
-                    answers.append((addr[0], reply[0], reply[2]))
-            if not broadcast:
-                break
-        return answers
+    raw = probe(ip, dev_id, pwd, func, data, timeout)
+    answer = parse_packet(raw) if raw else None
+    if answer is None:
+        return None
+    if answer.function == F_AUTH_FAIL:
+        raise AuthError("wrong password")
+    return answer.params if answer.function == F_RESPONSE else None
 
 
 def discover(
     pwd: str = DEFAULT_PASSWORD, timeout: float = 3.0
 ) -> list[tuple[str, str]]:
-    """Units on the home network: [(ip, device_id)]."""
+    """Units on the home network: [(ip, device_id)]. Asks all of them at once and
+    collects answers until none comes for `timeout` seconds."""
     found = {}
-    ask = bytes([P_DEVID])
-    for ip, _, prm in udp_request(
-        "255.255.255.255", DEFAULT_ID, pwd, F_READ, ask, timeout, broadcast=True
-    ):
-        did = prm.get(P_DEVID, b"").decode(errors="replace").strip("\x00")
-        if did:
-            found[ip] = did
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.settimeout(timeout)
+        ask = build_packet(DEFAULT_ID, pwd, F_READ, bytes([P_DEVID]))
+        s.sendto(ask, ("255.255.255.255", PORT))
+        while True:
+            try:
+                raw, addr = s.recvfrom(1024)
+            except socket.timeout:
+                break
+            answer = parse_packet(raw)
+            if answer and answer.function == F_RESPONSE:
+                name = answer.params.get(P_DEVID, b"")
+                did = name.decode(errors="replace").strip("\x00")
+                if did:
+                    found[addr[0]] = did
     return sorted(found.items())
 
 
@@ -182,16 +184,14 @@ def _le_int(b: bytes | None) -> int:
     return int.from_bytes(b, "little") if b else 0
 
 
-def _read_params(ip: str, dev_id: str, pwd: str) -> dict[int, bytes]:
-    answers = udp_request(ip, dev_id, pwd, F_READ, STATUS_PARAMS, timeout=1.0)
-    if answers:
-        return answers[0][2]
+def _read_params(ip: str, dev_id: str, pwd: str) -> Params:
+    answer = request(ip, dev_id, pwd, F_READ, STATUS_PARAMS, timeout=1.0)
+    if answer is not None:
+        return answer
     # Some units stay silent when one asked number is unknown to them: ask one by one.
-    params: dict[int, bytes] = {}
+    params: Params = {}
     for k in STATUS_PARAMS:
-        single = udp_request(ip, dev_id, pwd, F_READ, bytes([k]), timeout=0.6)
-        if single:
-            params.update(single[0][2])
+        params.update(request(ip, dev_id, pwd, F_READ, bytes([k]), timeout=0.6) or {})
     if P_POWER not in params:
         raise OSError("no answer")
     return params

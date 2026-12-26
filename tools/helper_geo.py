@@ -2,105 +2,82 @@
 
 Every 5 seconds netstat lists the established TCP connections; each new public
 address is looked up once in the offline DB-IP database next to this file (no
-data leaves this PC). The result is helper_stats.live["conns"].
+data leaves this PC). The result is live["conns"] (helper_live).
 """
 
 from __future__ import annotations
 
 import ipaddress
 import logging
-import os
 import subprocess  # nosec B404 - only netstat, by full path
 import threading
 import time
-from collections.abc import Iterator
+from collections import Counter
+from pathlib import Path
 from typing import Any
 
-from helper_stats import every, live, program
+from helper_live import MapDot, Place, live
+from helper_runtime import every, program
 
 try:  # optional: without it the map simply shows no dots
     import maxminddb
 except ImportError:
     maxminddb = None
+try:  # optional: without it no dot is marked as a connection of Jarvis itself
+    import psutil
+except ImportError:
+    psutil = None
 
 logger = logging.getLogger(__name__)
 
-GEO_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dbip.mmdb")
+GEO_DB = Path(__file__).absolute().with_name("dbip.mmdb")
 CONN_EVERY = 5  # seconds between connection checks
+PID_REFRESH = 10  # seconds between process scans
+JARVIS_ROOT = str(Path(__file__).absolute().parents[1]).lower()
 
 
-def _public_established(netstat_output: str) -> Iterator[tuple[str, int]]:
-    """(public IP, owning process id) for each established TCP line of `netstat -o`.
+def is_public(address: str) -> bool:
+    """True for an internet address (not this PC, not the home network)."""
+    try:
+        a = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return not (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast)
+
+
+def public_conns(netstat_output: str) -> list[tuple[str, int]]:
+    """(public IP, owning process id) of every established TCP line of `netstat -o`.
 
     Lines without a process id give id 0.
     """
+    conns = []
     for line in netstat_output.splitlines():
         p = line.split()
         if len(p) < 4 or p[0] != "TCP" or p[3] != "ESTABLISHED":
             continue
         ip = p[2].rsplit(":", 1)[0].strip("[]")
-        try:
-            a = ipaddress.ip_address(ip)
-        except ValueError:
-            continue
-        if a.is_private or a.is_loopback or a.is_link_local or a.is_multicast:
-            continue
-        yield ip, int(p[4]) if len(p) > 4 and p[4].isdigit() else 0
+        if is_public(ip):
+            conns.append((ip, int(p[4]) if len(p) > 4 and p[4].isdigit() else 0))
+    return conns
 
 
-def public_ips(netstat_output: str) -> dict[str, int]:
-    """Public IPs with established TCP connections, with a count each."""
-    ips: dict[str, int] = {}
-    for ip, _pid in _public_established(netstat_output):
-        ips[ip] = ips.get(ip, 0) + 1
-    return ips
-
-
-def public_conns(netstat_output: str) -> list[tuple[str, int]]:
-    """(public IP, owning process id) of every established TCP connection."""
-    return list(_public_established(netstat_output))
-
-
-JARVIS_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).lower()
-_pid_cache: dict[str, Any] = {"t": 0.0, "pids": frozenset()}
-_pid_lock = threading.Lock()
-
-
-def jarvis_pids() -> frozenset[int]:
+def scan_jarvis_pids() -> frozenset[int]:
     """Process ids that run from the Jarvis folder (server, helper, wake word, Vite).
 
-    Refreshed at most every 10 seconds. Empty when psutil is not installed.
-    Returns an immutable snapshot, so callers cannot change the cache.
+    Looks at every process, which is slow. Empty when psutil is not installed.
     """
-    with _pid_lock:
-        now = time.monotonic()
-        if now - _pid_cache["t"] < 10:
-            return _pid_cache["pids"]
-        pids = _scan_jarvis_pids()
-        _pid_cache["t"] = now
-        _pid_cache["pids"] = pids
-        return pids
-
-
-def _scan_jarvis_pids() -> frozenset[int]:
-    """Look at every process once (slow; jarvis_pids caches the answer)."""
-    pids: set[int] = set()
-    try:
-        import psutil
-    except ImportError:
-        psutil = None
-    if psutil is not None:
-        for proc in psutil.process_iter(["pid", "exe", "cmdline"]):
-            try:
-                text = " ".join([proc.info.get("exe") or "", *(proc.info.get("cmdline") or [])])
-            except Exception:  # noqa: BLE001 - a process may vanish while we look
-                continue
-            if JARVIS_ROOT in text.lower():
-                pids.add(proc.info["pid"])
+    if psutil is None:
+        return frozenset()
+    pids = set()
+    for proc in psutil.process_iter(["pid", "exe", "cmdline"]):
+        # psutil gives None for what Windows does not let us read
+        started_as = [proc.info["exe"] or "", *(proc.info["cmdline"] or [])]
+        if JARVIS_ROOT in " ".join(started_as).lower():
+            pids.add(proc.info["pid"])
     return frozenset(pids)
 
 
-def locate(record: dict[str, Any] | None) -> dict[str, Any]:
+def locate(record: dict[str, Any] | None) -> Place:
     """Map entry from one location record ({"bad": 1} when it has no position)."""
     r = record or {}
     loc = r.get("location") or {}
@@ -115,20 +92,22 @@ def locate(record: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
-class GeoCache:
-    """Location of every address seen so far (looked up once, kept for the run)."""
+class ConnectionMap:
+    """The world map: every address seen so far with its location (looked up once,
+    kept for the run), and which processes belong to Jarvis."""
 
-    def __init__(self, db_path: str = GEO_DB) -> None:
-        self.places: dict[str, dict[str, Any]] = {}
+    def __init__(self, db_path: Path = GEO_DB) -> None:
+        self.places: dict[str, Place] = {}
+        self._pids: frozenset[int] = frozenset()
+        self._pids_at: float | None = None
         self._reader: Any = None
         if maxminddb is None:
             logger.debug("maxminddb not installed: the world map shows no dots")
             return
         try:
-            self._reader = maxminddb.open_database(db_path)
+            self._reader = maxminddb.open_database(str(db_path))
         except (OSError, ValueError) as exc:
             logger.debug("no location database, the map shows no dots: %s", exc)
-            self._reader = None
 
     def look_up(self, ips: list[str]) -> None:
         for ip in ips:
@@ -138,36 +117,35 @@ class GeoCache:
                 record = None
             self.places[ip] = locate(record)
 
-    def map_dots(
-        self, ips: dict[str, int], jarvis: dict[str, int] | None = None
-    ) -> list[dict[str, Any]]:
-        """The map dots: one per located address, with its connection count."""
-        out = []
-        for ip, n in ips.items():
-            place = self.places.get(ip, {})
-            if "lat" in place:
-                dot = {"ip": ip, "n": n, **place}
-                if jarvis is not None:
-                    dot["j"] = jarvis.get(ip, 0)
-                out.append(dot)
-        return out
+    def jarvis_pids(self) -> frozenset[int]:
+        """The processes of Jarvis, scanned at most every PID_REFRESH seconds."""
+        now = time.monotonic()
+        if self._pids_at is None or now - self._pids_at >= PID_REFRESH:
+            self._pids, self._pids_at = scan_jarvis_pids(), now
+        return self._pids
+
+    def map_dots(self, total: dict[str, int], jarvis: dict[str, int]) -> list[MapDot]:
+        """One dot per located address: all its connections (n), those of Jarvis (j)."""
+        return [
+            {"ip": ip, "n": n, **self.places[ip], "j": jarvis.get(ip, 0)}
+            for ip, n in total.items()
+            if "lat" in self.places.get(ip, {})
+        ]
 
     def step(self) -> None:
         """Refresh the connection list for the map."""
         output = subprocess.check_output(  # nosec B603 - fixed program and arguments
             [program("netstat"), "-n", "-o", "-p", "tcp"], text=True, timeout=8
         )
-        ips = public_ips(output)
-        self.look_up([i for i in ips if i not in self.places])
-        mine = jarvis_pids()
-        jn: dict[str, int] = {}
-        for ip, pid in public_conns(output):
-            if pid in mine:
-                jn[ip] = jn.get(ip, 0) + 1
-        live.set("conns", self.map_dots(ips, jn))
+        conns = public_conns(output)
+        pids = self.jarvis_pids()
+        total = Counter(ip for ip, _pid in conns)
+        jarvis = Counter(ip for ip, pid in conns if pid in pids)
+        self.look_up([ip for ip in total if ip not in self.places])
+        live.set("conns", self.map_dots(total, jarvis))
 
 
 def start() -> None:
     """Start the connection loop in the background."""
-    cache = GeoCache()
-    threading.Thread(target=every(CONN_EVERY, cache.step), daemon=True).start()
+    step = ConnectionMap().step
+    threading.Thread(target=every(CONN_EVERY, step), daemon=True).start()

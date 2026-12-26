@@ -1,12 +1,14 @@
-"""Mood next to Whisper: sent with the words, never in the way of them. No GPU needed."""
-import asyncio
+"""Mood next to Whisper: sent with the words, never in the way of them."""
+
+import io
 
 import numpy as np
 import pytest
-
-from jarvis_voice.hud_server import HudEngine, next_voice
-from jarvis_voice.mood import LABELS, Mood
-from test_voice import CFG, DrainPlayer, FakeSTT, FakeTTS, FakeVAD
+import soundfile as sf
+from fakes import CFG, DrainPlayer, FakeTTS, ears
+from jarvis_voice.engine import Heard
+from jarvis_voice.hud_engine import HudEngine
+from jarvis_voice.mood import LABELS, Mood, decode
 
 
 class FakeModel:
@@ -22,7 +24,8 @@ class FakeModel:
 
 def engine(mood):
     sent = []
-    return HudEngine(CFG, None, DrainPlayer(), FakeVAD(), FakeSTT("how are you"), FakeTTS(), None, sent.append, mood), sent
+    parts = DrainPlayer(), FakeTTS(), ears("how are you")
+    return HudEngine(CFG, *parts, sent.append, mood=mood), sent
 
 
 def heard(sent):
@@ -34,22 +37,25 @@ async def test_mood_goes_out_with_the_words():
     m = Mood()
     m.model = FakeModel(LABELS.index("sad"))
     e, sent = engine(m)
-    await e._turn(e.gen, np.zeros(32000, np.float32), None)
-    assert heard(sent)["mood"] == {"mood": "sad", "score": 0.9} and heard(sent)["text"] == "how are you"
-    assert m.model.n == 32000                                    # CFG: 96 ms end silence, nothing to cut
+    await e.start_turn(audio=np.zeros(32000, np.float32))
+    assert (
+        heard(sent)["mood"] == {"mood": "sad", "score": 0.9}
+        and heard(sent)["text"] == "how are you"
+    )
+    assert m.model.n == 32000  # CFG: 96 ms end silence, nothing to cut
 
 
 @pytest.mark.asyncio
 async def test_no_mood_when_off_short_or_broken():
     m = Mood()
     e, sent = engine(m)
-    await e._turn(e.gen, np.zeros(32000, np.float32), None)
+    await e.start_turn(audio=np.zeros(32000, np.float32))
     assert "mood" not in heard(sent)
     m.model = FakeModel(0)
     assert m.read(np.zeros(8000, np.float32)) is None
     m.model.generate = lambda *a, **k: 1 / 0
     e, sent = engine(m)
-    await e._turn(e.gen, np.zeros(32000, np.float32), None)
+    await e.start_turn(audio=np.zeros(32000, np.float32))
     assert "mood" not in heard(sent) and heard(sent)["text"]
 
 
@@ -58,9 +64,9 @@ async def test_mood_of_a_sentence_said_over_jarvis():
     m = Mood()
     m.model = FakeModel(LABELS.index("angry"))
     e, sent = engine(m)
-    e._barge_audio = np.zeros(32000, np.float32)
-    await e._turn(e.gen, None, "wait a moment", "en")
-    assert heard(sent)["mood"]["mood"] == "angry" and e._barge_audio is None
+    await e._turn(e.gen, Heard(np.zeros(32000, np.float32), "wait a moment", "en"))
+    assert heard(sent)["mood"]["mood"] == "angry"
+    assert heard(sent)["text"] == "wait a moment"  # not read by Whisper again
 
 
 def test_silence_at_the_end_is_cut():
@@ -71,22 +77,25 @@ def test_silence_at_the_end_is_cut():
 
 
 def test_browser_clip_is_decoded():
-    import io
-
-    import soundfile as sf
-
-    from jarvis_voice.mood import decode
     b = io.BytesIO()
-    sf.write(b, np.sin(np.arange(48000) / 20).astype(np.float32) * 0.5, 48000, format="WAV")
+    sf.write(
+        b, np.sin(np.arange(48000) / 20).astype(np.float32) * 0.5, 48000, format="WAV"
+    )
     a = decode(b.getvalue())
     assert abs(len(a) - 16000) < 50 and 0.4 < a.max() < 0.6
 
 
-def test_style_change_while_a_voice_loads_keeps_the_new_voice():
-    st = {}
-    assert next_voice(st, "david", "aiden", False) == "aiden"
-    st["voice"] = "aiden"                                        # still loading: the engine speaks with david
-    assert next_voice(st, "david", None, True) == "aiden"
-    assert next_voice(st, "david", "david", False) == "david"    # changed your mind while it loads
-    assert next_voice(st, "aiden", "aiden", False) is None
-    assert next_voice(st, "aiden", None, False) is None
+def test_switch_on_reports_a_failure_and_off_clears_it(monkeypatch):
+    m = Mood()
+    monkeypatch.setattr(m, "_gpu_mb", lambda: 0)
+    monkeypatch.setattr(m, "_load", lambda: 1 / 0)
+    m.wanted = True
+    m.switch()
+    assert m.status == "error" and "zero" in m.msg
+    monkeypatch.setattr(m, "_load", lambda: FakeModel(0))
+    m.switch()
+    assert m.status == "ready" and m.model
+    m.model = None
+    m.wanted = False
+    m.switch()
+    assert (m.status, m.msg) == ("off", "")

@@ -1,36 +1,45 @@
-"""Full-duplex loop with true barge-in.
+"""Full-duplex ears and mouth with true barge-in. What happens with the words that
+were heard is up to the subclass: ChatEngine (terminal) or HudEngine (HUD service).
 
-States: IDLE -> LISTENING -> PROCESSING (STT) -> GENERATING (LLM+TTS) -> SPEAKING -> LISTENING
+States: IDLE -> LISTENING -> PROCESSING (STT) -> GENERATING -> SPEAKING -> LISTENING
 Any time while PROCESSING/GENERATING/SPEAKING: user speech -> INTERRUPTED:
   1. generation id += 1 (all audio/text of the old answer becomes stale)
   2. speaker queue emptied at once
-  3. answer task cancelled (LLM HTTP stream closed, TTS loop stops)
-  4. what was already said stays in history, marked as interrupted
+  3. answer task cancelled (TTS loop stops)
 """
+
+from __future__ import annotations
+
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
 import re
 import time
 from collections import deque
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from enum import Enum
 
 import numpy as np
 
-from .chunker import Chunker, clean
+from .audio import Player
+from .config import Config
+from .echo import EchoGuard
+from .interfaces import (
+    Audio,
+    AudioChunk,
+    MicFrames,
+    SpeechToText,
+    TextToSpeech,
+    VoiceActivity,
+)
+from .mood import MoodReading
 from .speakable import expand
 
-
-def _system_prompt(voice_rules):
-    """One personality for HUD and voice: ~/.openjarvis/SOUL.md first, then the voice-only rules."""
-    from pathlib import Path
-    try:
-        soul = (Path.home() / ".openjarvis" / "SOUL.md").read_text(encoding="utf-8")
-        soul = "\n".join(l for l in soul.splitlines() if not l.startswith("# ")).strip()
-    except OSError:
-        soul = ""
-    return (soul + "\n\n" + voice_rules).strip() if soul else voice_rules
-
 FRAME_MS = 32
+MAX_CHECK_MS = 3000  # talking over Jarvis longer than this is checked at once
+VOICE_LOG_S = 0.5  # at most one "voice while speaking" log line per this time
+STOP_WORDS = ["thanks", "thank you", "danke", "stop", "stopp"]
+RECOGNITION, SYNTHESIS = "speech recognition", "speech synthesis"
 
 
 class State(Enum):
@@ -42,312 +51,343 @@ class State(Enum):
     INTERRUPTED = "INTERRUPTED"
 
 
-_DE = re.compile(r"\b(ich|du|und|nicht|ist|was|wie|der|die|das|bitte|danke|stimme)\b", re.I)
-_CMD = re.compile(r"\b(switch|use|change|wechsel\w*|nimm|benutz\w*|verwende\w*)\b", re.I)
+@dataclass
+class Ears:
+    mic: MicFrames
+    vad: VoiceActivity
+    stt: SpeechToText
+
+
+@dataclass
+class TurnStats:
+    """Timing of one turn, measured from its start."""
+
+    started: float = field(default_factory=time.perf_counter)
+    stt_ms: float | None = None
+    llm_first_ms: float | None = None
+    tts_first_ms: float | None = None
+    first_audio_ms: float | None = None
+
+    def elapsed_ms(self) -> float:
+        return (time.perf_counter() - self.started) * 1000
+
+
+@dataclass
+class Heard:
+    """What the user said. text = None: only the sound, not read by Whisper yet."""
+
+    audio: Audio | None = None
+    text: str | None = None
+    lang: str | None = None
+    mood: MoodReading | None = None
+
+
+@dataclass
+class Answer:
+    """One spoken answer; stale as soon as the engine has a newer generation id."""
+
+    gen: int
+    lang: str
+    stats: TurnStats = field(default_factory=TurnStats)
+    mood_style: str = ""
+    failed: bool = False  # at least one piece could not be spoken
+
+
+def level(sound: Audio) -> float:
+    return float(np.sqrt(np.mean(sound**2)))
 
 
 class Engine:
-    def __init__(self, cfg, mic, player, vad, stt, llm, tts, log=print, tts_pool=None):
-        # ONE thread for all TTS work: CUDA graphs must run in the thread that captured them
+    def __init__(
+        self,
+        cfg: Config,
+        player: Player,
+        tts: TextToSpeech,
+        ears: Ears,
+        log: Callable[..., None] = print,
+        tts_pool: ThreadPoolExecutor | None = None,
+    ) -> None:
+        # ONE thread for all TTS work: CUDA graphs must run in the thread that
+        # captured them
         self.tts_pool = tts_pool or ThreadPoolExecutor(1, thread_name_prefix="tts")
-        self.cfg, self.mic, self.player, self.vad = cfg, mic, player, vad
-        self.stt, self.llm, self.tts, self.log = stt, llm, tts, log
+        self.player, self.tts, self.ears, self.log = player, tts, ears, log
         v = cfg["vad"]
-        self.thr, self.barge_thr = v["threshold"], v["barge_in_threshold"]
+        self.speech_threshold = v["threshold"]
+        self.barge_in_threshold = v["barge_in_threshold"]
         self.barge_ms, self.end_ms = v["barge_in_min_ms"], v["end_silence_ms"]
-        self.min_ms, self.echo_ratio = v["min_utterance_ms"], v.get("echo_ratio", 0)
-        self.history = [{"role": "system", "content": _system_prompt(cfg["llm"]["system_prompt"])}]
-        self.stop_words = [w.lower() for w in cfg.get("stop_words", ["thanks", "thank you", "danke", "stop", "stopp"])]
+        self.min_ms = v["min_utterance_ms"]
+        self.echo = EchoGuard(v.get("echo_ratio", 0))
+        self.stop_words = [w.lower() for w in cfg.get("stop_words", STOP_WORDS)]
         self.gen = 0
-        self.task = None
+        self.task: asyncio.Task[None] | None = None
+        self.check_task: asyncio.Task[None] | None = None
         self._state = State.IDLE
-        self.pre = deque(maxlen=8)
+        # the last frames before the VAD noticed speech: the start of the first word
+        self.lead_in: deque[Audio] = deque(maxlen=8)
+        self.utterance: list[Audio] = []  # what the user is saying now
         self.in_speech = False
-        self.buf, self.speech_ms, self.silence_ms = [], 0, 0
-        self.stats = []          # one dict per turn, for tests / latency report
-        self.last_stop_ms = None
-        self.echo_floor = 0.0    # kept for tests / logs
-        self.ratios = deque(maxlen=600)   # mic/speaker loudness ratio while he talks = room echo
+        self.speech_ms = self.silence_ms = 0
         self.barged = False
-        self.check_task = None
-        self.cur_answer = []
-        self._dbg_t = 0.0
+        self.stats: deque[TurnStats] = deque(maxlen=100)
+        self.last_stop_ms = 0.0
+        self.cur_answer: list[str] = []  # the words he says, to recognise his echo
+        self._voice_logged = 0.0
+
+    # ---------- what a subclass decides ----------
+    async def _on_words(self, gen: int, heard: Heard, stats: TurnStats) -> None:
+        """The user said something that needs an answer."""
+        raise NotImplementedError
+
+    def _on_stop_word(self, text: str) -> None:
+        self.log("  stop word: quiet")
+
+    def _state_changed(self, state: State) -> None:
+        self.log(f"[{state.value}]")
+
+    def _on_failure(self, part: str, ex: Exception) -> None:
+        self.log(f"  {part} failed: {ex!r}")
+
+    def _on_success(self, part: str) -> None:
+        """This part has just done its job."""
 
     # ---------- state ----------
     @property
-    def state(self):
+    def state(self) -> State:
         return self._state
 
     @state.setter
-    def state(self, s):
-        if s != self._state:
-            self._state = s
-            self.log(f"[{s.value}]")
+    def state(self, state: State) -> None:
+        if state != self._state:
+            self._state = state
+            self._state_changed(state)
 
-    def responding(self):
+    def responding(self) -> bool:
         return (self.task is not None and not self.task.done()) or self.player.busy()
 
     # ---------- mic loop ----------
-    async def run(self):
+    async def run(self) -> None:
         self.state = State.LISTENING
-        async for frame in self.mic.frames():
+        async for frame in self.ears.mic.frames():
             await self.on_frame(frame)
 
-    async def on_frame(self, frame):
-        p = self.vad.prob(frame)
+    def _is_speech(self, frame: Audio, talking: bool) -> bool:
+        """Does the user speak in this frame? Jarvis hearing himself does not count."""
+        p = self.ears.vad.prob(frame)
+        speech = p >= (self.barge_in_threshold if talking else self.speech_threshold)
+        if not (talking and self.echo.ratio):
+            return speech
+        mic = level(frame)
+        echo = self.echo.learn_and_estimate(mic, self.player.recent_level())
+        if mic < echo * self.echo.ratio:
+            speech = False
+        now = time.monotonic()
+        if p >= 0.5 and now - self._voice_logged > VOICE_LOG_S:
+            self._voice_logged = now
+            verdict = "BARGE" if speech else "ignored"
+            self.log(
+                f"  (voice while speaking: vad {p:.2f} mic {mic:.3f}"
+                f" echo {echo:.3f} -> {verdict})"
+            )
+        return speech
+
+    async def on_frame(self, frame: Audio) -> None:
         talking = self.responding()
-        speech = p >= (self.barge_thr if talking else self.thr)
-        if talking and self.echo_ratio:
-            rms = float(np.sqrt(np.mean(frame ** 2)))
-            ref = self.player.recent_level()
-            if ref > 0.005:
-                self.ratios.append(rms / ref)          # learn how much of his voice the mic hears
-            if len(self.ratios) >= 40:
-                echo = float(np.median(self.ratios)) * ref
-            else:
-                echo = float("inf")                    # not learned yet: no barge-in
-            self.echo_floor = 0.0 if echo == float("inf") else echo
-            if speech and rms < echo * self.echo_ratio:
-                speech = False          # JARVIS hearing himself
-            if p >= 0.5 and time.monotonic() - self._dbg_t > 0.5:
-                self._dbg_t = time.monotonic()
-                self.log(f"  (voice while speaking: vad {p:.2f} mic {rms:.3f} echo {echo:.3f} -> {'BARGE' if speech else 'ignored'})")
+        speech = self._is_speech(frame, talking)
         if not self.in_speech:
             if speech:
-                self.in_speech, self.buf = True, list(self.pre) + [frame]
+                self.in_speech, self.utterance = True, [*self.lead_in, frame]
                 self.barged = False
                 self.speech_ms, self.silence_ms = FRAME_MS, 0
             else:
-                self.pre.append(frame)
+                self.lead_in.append(frame)
             return
-        self.buf.append(frame)
+        self.utterance.append(frame)
         if speech:
             self.speech_ms += FRAME_MS
             self.silence_ms = 0
         else:
             self.silence_ms += FRAME_MS
         if talking and not self.barged and self.speech_ms >= self.barge_ms:
-            self.barged = True                 # pause at once, then check WHAT was said
+            self.barged = True  # pause at once, then check WHAT was said
             self.player.paused = True
             self.log("  (paused - was that you?)")
-        too_long = self.barged and len(self.buf) * FRAME_MS > 3000
+        too_long = self.barged and len(self.utterance) * FRAME_MS > MAX_CHECK_MS
         if self.silence_ms >= self.end_ms or too_long:
-            self.in_speech = False
-            self.pre.clear()
-            audio = np.concatenate(self.buf)
-            if self.barged and self.responding():
-                self.check_task = asyncio.create_task(self._check_barge(audio))
-            elif self.speech_ms >= self.min_ms:
+            self._end_of_speech()
+
+    def _end_of_speech(self) -> None:
+        audio = np.concatenate(self.utterance)
+        if self.barged and self.responding():
+            self.check_task = asyncio.create_task(self._check_barge(self.gen, audio))
+        else:
+            self.player.paused = False  # his answer ended while the user talked over it
+            if self.speech_ms >= self.min_ms:
                 self.start_turn(audio=audio)
-            self.buf = []
-            self.barged = False
+        self.in_speech, self.barged, self.utterance = False, False, []
+        self.lead_in.clear()
 
-    def _is_echo(self, text):
+    # ---------- what was said ----------
+    async def _transcribe(self, audio: Audio) -> tuple[str, str]:
+        words = await asyncio.to_thread(self.ears.stt.transcribe, audio)
+        self._on_success(RECOGNITION)
+        return words
+
+    def _is_stop(self, text: str) -> bool:
+        """The whole sentence is a stop word, with or without "Jarvis" before it."""
+        plain = re.sub(r"[^\w\s]", "", text.lower()).strip()
+        without_name = re.sub(r"^(jarvis|ok|okay)\s+", "", plain)
+        return plain in self.stop_words or without_name in self.stop_words
+
+    def _is_echo(self, text: str) -> bool:
         said = re.findall(r"\w+", text.lower())
-        ref = set(re.findall(r"\w+", " ".join(self.cur_answer).lower()))
-        if not said:
-            return True
-        return sum(w in ref for w in said) / len(said) >= 0.6
+        own = set(re.findall(r"\w+", " ".join(self.cur_answer).lower()))
+        return not said or sum(w in own for w in said) / len(said) >= 0.6
 
-    async def _check_barge(self, audio):
+    async def _check_barge(self, gen: int, audio: Audio) -> None:
         t0 = time.perf_counter()
-        text, lang = await asyncio.to_thread(self.stt.transcribe, audio)
-        is_stop = re.sub(r"[^\w\s]", "", text.lower()).strip() in self.stop_words
-        if not is_stop and self._is_echo(text):
-            self.log(f"  echo ignored ({(time.perf_counter() - t0) * 1000:.0f} ms): {text}")
+        try:
+            text, lang = await self._transcribe(audio)
+        except Exception as ex:
+            self._on_failure(RECOGNITION, ex)
+            self.player.paused = False
+            return
+        if gen != self.gen:  # switched off, or a newer answer runs already
+            return
+        if not self._is_stop(text) and self._is_echo(text):
+            ms = (time.perf_counter() - t0) * 1000
+            self.log(f"  echo ignored ({ms:.0f} ms): {text}")
             self.player.paused = False
             return
         await self.interrupt()
-        self.start_turn(text=text, lang=lang)
+        self.start_turn(audio=audio, text=text, lang=lang)
 
     # ---------- barge-in ----------
-    async def interrupt(self):
+    async def interrupt(self) -> None:
         t0 = time.perf_counter()
         self.gen += 1
         self.player.stop(self.gen)
         if self.task and not self.task.done():
             self.task.cancel()
-            try:
-                await self.task
-            except (asyncio.CancelledError, Exception):
-                pass
+            await asyncio.gather(self.task, return_exceptions=True)
         self.last_stop_ms = (time.perf_counter() - t0) * 1000
         self.state = State.INTERRUPTED
-        self.log(f"  barge-in: playback stopped + answer cancelled in {self.last_stop_ms:.1f} ms")
+        self.log(
+            "  barge-in: playback stopped + answer cancelled"
+            f" in {self.last_stop_ms:.1f} ms"
+        )
 
     # ---------- one turn ----------
-    def start_turn(self, audio=None, text=None, lang=None):
+    def start_turn(
+        self,
+        audio: Audio | None = None,
+        text: str | None = None,
+        lang: str | None = None,
+    ) -> asyncio.Task[None]:
         self.gen += 1
         self.player.stop(self.gen)
-        self.task = asyncio.create_task(self._turn(self.gen, audio, text, lang))
+        self.task = asyncio.create_task(self._turn(self.gen, Heard(audio, text, lang)))
         return self.task
 
-    async def _turn(self, gen, audio, text, lang=None):
-        st = {"t0": time.perf_counter()}
-        self.stats.append(st)
-        if audio is not None:
+    async def _understand(self, heard: Heard, stats: TurnStats) -> None:
+        """Fill in the words when there is only sound."""
+        if heard.text is None and heard.audio is not None:
             self.state = State.PROCESSING
-            text, lang = await asyncio.to_thread(self.stt.transcribe, audio)
-            st["stt_ms"] = (time.perf_counter() - st["t0"]) * 1000
-        elif not lang:
-            lang = "de" if _DE.search(text or "") else "en"
-        text = (text or "").strip()
+            heard.text, heard.lang = await self._transcribe(heard.audio)
+            stats.stt_ms = stats.elapsed_ms()
+
+    async def _turn(self, gen: int, heard: Heard) -> None:
+        stats = TurnStats()
+        self.stats.append(stats)
+        try:
+            await self._understand(heard, stats)
+        except Exception as ex:
+            self._on_failure(RECOGNITION, ex)
+            if gen == self.gen:
+                self.state = State.LISTENING
+            return
         if gen != self.gen:
             return
+        text = heard.text = (heard.text or "").strip()
         if len(re.sub(r"\W", "", text)) < 2:
             self.state = State.LISTENING
             return
-        self.log(f"YOU ({lang}): {text}")
-        low = re.sub(r"[^\w\s]", "", text.lower()).strip()
-        low = re.sub(r"^(jarvis|ok|okay)\s+", "", low)
-        if low in self.stop_words:          # "thanks" = stop now, say nothing
-            self.log("  stop word: quiet")
+        self.log(f"YOU ({heard.lang}): {text}")
+        if self._is_stop(text):  # "thanks" = stop now, say nothing
             self.state = State.LISTENING
+            self._on_stop_word(text)
             return
-        if await self._voice_command(gen, text, lang):
-            return
-        self.history.append({"role": "user", "content": text})
-        keep = self.cfg["llm"].get("max_history", 20)   # trim: system prompt + last N messages (saves tokens, stays under ctx 8192)
-        if len(self.history) > keep + 1:
-            del self.history[1:len(self.history) - keep]
-            while len(self.history) > 2 and self.history[1]["role"] != "user":
-                del self.history[1]   # history must start with a user message
-        await self._respond(gen, lang, st)
+        await self._on_words(gen, heard, stats)
 
-    async def _voice_command(self, gen, text, lang):
-        low = re.sub(r"\bj\.?a\.?r\.?v\.?i\.?s\.?\b[,!]?", "", text.lower())   # "JARVIS, ..." is the wake name
-        if len(low.split()) > 12 or not (_CMD.search(low) or "stimme" in low or "voice" in low):
-            return False
-        pairs = sorted(((a.lower(), n) for n, v in self.tts.voices.items() for a in v.get("aliases", []) + [n]),
-                       key=lambda x: -len(x[0]))
-        for a, name in pairs:
-            if True:
-                if re.search(r"\b" + re.escape(a) + r"\b", low):
-                    self.state = State.PROCESSING
-                    try:
-                        await asyncio.get_running_loop().run_in_executor(self.tts_pool, self.tts.set_voice, name)
-                        say = "Stimme gewechselt." if lang == "de" else "Voice switched."
-                    except Exception as e:
-                        self.log(f"  voice '{name}' failed: {e}")
-                        say = "Diese Stimme geht nicht." if lang == "de" else "That voice is not available."
-                    self.log(f"  voice -> {self.tts.voice}")
-                    await self._speak_pieces(gen, [say], lang, {"t0": time.perf_counter()})
-                    return True
-        return False
-
-    async def _respond(self, gen, lang, st):
-        self.state = State.GENERATING
-        q = asyncio.Queue()
-        full = []
-        self.cur_answer = full
-
-        async def produce():
-            ch = Chunker()
-            first = True
-            try:
-                async for tok in self.llm.stream(self.history):
-                    if first:
-                        st["llm_first_ms"] = (time.perf_counter() - st["t0"]) * 1000
-                        first = False
-                    full.append(tok)
-                    for piece in ch.feed(tok):
-                        await q.put(piece)
-                for piece in ch.flush():
-                    await q.put(piece)
-            except Exception as e:
-                self.log(f"  LLM error: {e}")
-            finally:
-                await q.put(None)
-
-        prod = asyncio.create_task(produce())
-        self.player.played_text = []
-        try:
-            await self._speak_queue(gen, q, lang, st)
-            if gen == self.gen:
-                answer = clean("".join(full))
-                if not answer:
-                    rc = getattr(self.llm, "reasoning_chars", 0)
-                    self.log(f"  empty answer (model thought {rc} chars). Turn thinking OFF for the model in LM Studio, or raise max_tokens.")
-                self.history.append({"role": "assistant", "content": answer})
-                self.log(f"JARVIS: {answer}")
-                self._report(st)
-                self.state = State.LISTENING
-        except asyncio.CancelledError:
-            said = " ".join(self.player.played_text)
-            self.history.append({"role": "assistant",
-                                 "content": (said + " ... [interrupted by user]").strip()})
-            raise
-        finally:
-            prod.cancel()
-
-    async def _speak_pieces(self, gen, pieces, lang, st):
+    # ---------- speaking ----------
+    async def _speak_pieces(self, answer: Answer, pieces: list[str]) -> None:
         self.cur_answer = list(pieces)
-        q = asyncio.Queue()
-        for p in pieces + [None]:
-            q.put_nowait(p)
-        await self._speak_queue(gen, q, lang, st)
-        if gen == self.gen:
-            self.state = State.LISTENING
+        self.player.played_text = []
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        for piece in [*pieces, None]:
+            queue.put_nowait(piece)
+        await self._speak_queue(answer, queue)
 
-    async def _speak_queue(self, gen, q, lang, st):
-        while True:
-            piece = await q.get()
-            if piece is None:
-                break
-            if not await self._synth_play(gen, piece, lang, st):
-                return                       # stale: interrupted
-        self.player.finish(gen)
-        while self.player.busy() and gen == self.gen:
-            await asyncio.sleep(0.03)
-        if gen == self.gen and self.player.gaps:
-            self.log(f"  voice ran dry {self.player.gaps}x in this answer (GPU busy)")
-
-    def _stamp(self, st, t):
-        if "tts_first_ms" not in st:
-            st["tts_first_ms"] = (time.perf_counter() - t) * 1000
-            st["first_audio_ms"] = (time.perf_counter() - st["t0"]) * 1000
-
-    async def _synth_play(self, gen, piece, lang, st):
-        t = time.perf_counter()
-        loop = asyncio.get_running_loop()
-        if not hasattr(self.tts, "stream"):
-            pcm, sr = await loop.run_in_executor(self.tts_pool, self.tts.synth, expand(piece, lang), lang)
-            if gen != self.gen:
-                return False                 # stale audio: never queued
-            self._stamp(st, t)
-            self.player.play(gen, pcm, sr, piece)
-            self.state = State.SPEAKING
-            return True
-        q = asyncio.Queue()
-
-        def work():                          # GPU thread: stops at the next chunk after an interrupt
+    async def _speak_queue(
+        self, answer: Answer, queue: asyncio.Queue[str | None]
+    ) -> None:
+        """Speak until None arrives. A piece that fails is left out, the rest is
+        said."""
+        while (piece := await queue.get()) is not None:
             try:
-                for pcm, sr in self.tts.stream(expand(piece, lang), lang):   # short forms, %, money said as words
-                    if gen != self.gen:
+                await self._synth_play(answer, piece)
+            except Exception as ex:
+                answer.failed = True
+                self._on_failure(SYNTHESIS, ex)
+            if answer.gen != self.gen:
+                return
+        self.player.finish(answer.gen)
+        while self.player.busy() and answer.gen == self.gen:
+            await asyncio.sleep(0.03)
+        if answer.gen != self.gen:
+            return
+        if self.player.gaps:
+            self.log(f"  voice ran dry {self.player.gaps}x in this answer (GPU busy)")
+        if not answer.failed:
+            self._on_success(SYNTHESIS)
+
+    async def _synth_play(self, answer: Answer, piece: str) -> None:
+        asked = time.perf_counter()
+        stats, text = answer.stats, piece
+        async for pcm, sr in self._synthesize(answer, piece):
+            if answer.gen != self.gen:
+                return
+            if stats.tts_first_ms is None:
+                stats.tts_first_ms = (time.perf_counter() - asked) * 1000
+                stats.first_audio_ms = stats.elapsed_ms()
+                peak = float(np.abs(pcm).max(initial=0.0))
+                self.log(
+                    f"  first chunk: {len(pcm)} samples @ {sr} Hz, peak {peak:.2f}"
+                )
+            self.player.play(answer.gen, pcm, sr, text)
+            text = ""  # the words belong to the first chunk of the piece
+            self.state = State.SPEAKING
+
+    async def _synthesize(
+        self, answer: Answer, piece: str
+    ) -> AsyncIterator[AudioChunk]:
+        """The voice thread's sound for one piece; raises its error here."""
+        loop = asyncio.get_running_loop()
+        chunks: asyncio.Queue[AudioChunk | Exception | None] = asyncio.Queue()
+        words = expand(piece, answer.lang)  # short forms, %, money said as words
+
+        def work() -> None:  # stops at the next chunk after an interrupt
+            result: Exception | None = None
+            try:
+                for chunk in self.tts.stream(words, answer.lang, answer.mood_style):
+                    if answer.gen != self.gen:
                         break
-                    loop.call_soon_threadsafe(q.put_nowait, (pcm, sr))
-            except Exception as e:
-                loop.call_soon_threadsafe(q.put_nowait, e)
-            finally:
-                loop.call_soon_threadsafe(q.put_nowait, None)
+                    loop.call_soon_threadsafe(chunks.put_nowait, chunk)
+            except Exception as ex:
+                result = ex
+            loop.call_soon_threadsafe(chunks.put_nowait, result)
 
         loop.run_in_executor(self.tts_pool, work)
-        first = True
-        while (item := await q.get()) is not None:
+        while (item := await chunks.get()) is not None:
             if isinstance(item, Exception):
-                self.log(f"  TTS error: {item}")
-                continue
-            if gen != self.gen:
-                return False
-            if "tts_first_ms" not in st:
-                self.log(f"  first chunk: {len(item[0])} samples @ {item[1]} Hz, peak {float(np.abs(item[0]).max()):.2f}")
-            self._stamp(st, t)
-            self.player.play(gen, item[0], item[1], piece if first else "")
-            first = False
-            self.state = State.SPEAKING
-        return gen == self.gen
-
-    def _report(self, st):
-        parts = [f"{k[:-3]} {st[k]:.0f} ms" for k in ("stt_ms", "llm_first_ms", "tts_first_ms", "first_audio_ms") if k in st]
-        if parts:
-            self.log("  timing: " + " | ".join(parts))
+                raise item
+            yield item

@@ -35,6 +35,13 @@ def test_broken_packets_are_ignored():
     assert proto.parse_packet(b"") is None
 
 
+@pytest.mark.parametrize("body", [b"\x02\xc8abc", b"\x02\x01A\x00\x06\xff"])
+def test_wrong_length_fields_are_ignored(body):
+    total = sum(body)
+    raw = b"\xfd\xfd" + body + bytes([total & 0xFF, total >> 8])
+    assert proto.parse_packet(raw) is None
+
+
 def test_decode_params_pages_sizes_and_unknowns():
     data = bytes(
         [0xFE, 3, proto.P_FILTER_LEFT, 0, 0, 90, 0xFD, 0x99, 0xFF, 0x01, 0x02, 7]
@@ -43,6 +50,70 @@ def test_decode_params_pages_sizes_and_unknowns():
         proto.P_FILTER_LEFT: b"\x00\x00Z",
         0x0102: b"\x07",
     }
+
+
+class FakeSocket:
+    """A UDP socket that hands out the prepared answers, then times out."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.sent = []
+
+    def __call__(self, *_args):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return None
+
+    def setsockopt(self, *_args):
+        pass
+
+    def settimeout(self, _seconds):
+        pass
+
+    def sendto(self, packet, address):
+        self.sent.append((packet, address))
+
+    def recvfrom(self, _size):
+        if not self.answers:
+            raise TimeoutError
+        return self.answers.pop(0)
+
+
+def ask_unit(monkeypatch, *answers):
+    monkeypatch.setattr(proto.socket, "socket", FakeSocket(*answers))
+    return proto.request("10.0.0.5", "UNIT42", "pw", proto.F_READ, b"\x01")
+
+
+def test_request_to_one_unit(monkeypatch):
+    unit = ("10.0.0.5", proto.PORT)
+    on = _reply("UNIT42", proto.F_RESPONSE, bytes([proto.P_POWER, 1]))
+    assert ask_unit(monkeypatch, (on, unit)) == {proto.P_POWER: b"\x01"}
+    assert ask_unit(monkeypatch) is None  # silent
+    assert ask_unit(monkeypatch, (b"noise", unit)) is None
+    refused = _reply("UNIT42", proto.F_AUTH_FAIL, b"")
+    with pytest.raises(proto.AuthError):
+        ask_unit(monkeypatch, (refused, unit))
+
+
+def test_discover_collects_every_unit(monkeypatch):
+    def named(name, func=proto.F_RESPONSE):
+        return _reply(name, func, bytes([0xFE, 6, proto.P_DEVID]) + name.encode())
+
+    net = FakeSocket(
+        (named("UNIT42"), ("10.0.0.9", proto.PORT)),
+        (b"noise", ("10.0.0.3", 9)),
+        (named("UNIT13", proto.F_AUTH_FAIL), ("10.0.0.4", proto.PORT)),
+        (named("UNIT07"), ("10.0.0.5", proto.PORT)),
+    )
+    monkeypatch.setattr(proto.socket, "socket", net)
+    assert proto.discover() == [("10.0.0.5", "UNIT07"), ("10.0.0.9", "UNIT42")]
+    assert [address for _packet, address in net.sent] == [
+        ("255.255.255.255", proto.PORT)
+    ]
 
 
 # ------------------------------------------------------------------------- planning
@@ -72,8 +143,7 @@ def test_mode_from_words(words, mode):
     ],
 )
 def test_plan_change(action, value, writes):
-    plan = ox.plan_change(action, value)
-    assert not isinstance(plan, str) and plan[0] == writes
+    assert ox.plan_change(action, value)[0] == writes
 
 
 @pytest.mark.parametrize(
@@ -86,8 +156,9 @@ def test_plan_change(action, value, writes):
     ],
 )
 def test_plan_change_refusals(action, value, error):
-    plan = ox.plan_change(action, value)
-    assert isinstance(plan, str) and plan.startswith(error)
+    with pytest.raises(ox.InputError) as err:
+        ox.plan_change(action, value)
+    assert str(err.value).startswith(error)
 
 
 def test_describe():
@@ -172,7 +243,7 @@ def test_rediscovery_gives_up_when_the_unit_is_gone(cfg_file, monkeypatch):
 
 # ------------------------------------------------------------------------- the tool
 class FakeUnit:
-    """Stands in for udp_request: keeps parameter values and answers reads."""
+    """Stands in for proto.request: keeps parameter values and answers reads."""
 
     def __init__(self, ignore_writes: bool = False) -> None:
         self.params = {
@@ -184,22 +255,20 @@ class FakeUnit:
         self.ignore_writes = ignore_writes
         self.writes: list[bytes] = []
 
-    def __call__(self, ip, dev_id, pwd, func, data, timeout=2.0, broadcast=False):
+    def __call__(self, ip, dev_id, pwd, func, data, timeout=2.0):
         if func == proto.F_WRITE:
             self.writes.append(data)
             if not self.ignore_writes:
                 for i in range(0, len(data), 2):
                     self.params[data[i]] = data[i + 1]
-            return []
-        return [
-            (ip, dev_id, {k: bytes([v]) for k, v in self.params.items() if k in data})
-        ]
+            return None
+        return {k: bytes([v]) for k, v in self.params.items() if k in data}
 
 
 @pytest.fixture
 def unit(cfg_file, monkeypatch):
     fake = FakeUnit()
-    monkeypatch.setattr(proto, "udp_request", fake)
+    monkeypatch.setattr(proto, "request", fake)
     monkeypatch.setattr(ox.time, "sleep", lambda _s: None)
     return fake
 
@@ -224,6 +293,7 @@ def test_tool_status_and_refusals(unit):
     )
     r = ox.OxxifyVentTool().execute(action="speed", value="9")
     assert not r.success and unit.writes == []
+    assert r.content == "Speed must be 1, 2 or 3."
 
 
 def test_tool_without_settings(tmp_path, monkeypatch):
@@ -232,9 +302,29 @@ def test_tool_without_settings(tmp_path, monkeypatch):
     assert not r.success and "not set up yet" in r.content
 
 
+def test_a_damaged_settings_file_is_named_and_logged(cfg_file, caplog):
+    cfg_file.write_text("{half")
+    r = ox.OxxifyVentTool().execute(action="status")
+    assert not r.success and "oxxify.json) is damaged" in r.content
+    assert str(cfg_file) in caplog.text
+
+
 def test_tool_wrong_password(unit, monkeypatch):
     def refuse(*args, **kwargs):
         raise proto.AuthError("wrong password")
 
-    monkeypatch.setattr(proto, "udp_request", refuse)
+    monkeypatch.setattr(proto, "request", refuse)
     assert "refused the password" in ox.OxxifyVentTool().execute(action="on").content
+
+
+@pytest.mark.parametrize("value", ["60", "60 %", "60.0", "to 60 percent"])
+def test_humidity_takes_the_first_number(value):
+    assert ox.plan_change("humidity", value)[0][proto.P_HUM_SET] == 60
+
+
+@pytest.mark.parametrize("action, value", [("mode", "supply"), ("night", "")])
+def test_a_unit_that_stayed_off_is_not_reported_as_done(action, value):
+    _writes, verified = ox.plan_change(action, value)
+    state = {"mode": "supply air", "timer": "night", "power": True}
+    assert verified(state)
+    assert not verified({**state, "power": False})

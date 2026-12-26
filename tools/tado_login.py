@@ -10,13 +10,14 @@ from __future__ import annotations
 import os
 import webbrowser
 
+from helper_tado import LINK_PREFIX
 from PyTado.interface.interface import Tado
 
 from openjarvis.tools.tado_heating import TOKEN_FILE  # the file the Tado tool reads
 
 
 def main() -> None:
-    tado = Tado(token_file_path=TOKEN_FILE)
+    tado = Tado(token_file_path=str(TOKEN_FILE))
     print("Status:", tado.device_activation_status(), flush=True)
     url = tado.device_verification_url()
     print(
@@ -25,6 +26,8 @@ def main() -> None:
         url,
         flush=True,
     )
+    # helper_tado takes the link from exactly this line.
+    print(LINK_PREFIX + url, flush=True)
     # Opens the default browser (Firefox, Edge, Chrome ...). The installer opens the
     # link itself and sets JARVIS_TADO_NO_BROWSER=1, so that only ONE tab opens.
     if os.environ.get("JARVIS_TADO_NO_BROWSER") == "1":

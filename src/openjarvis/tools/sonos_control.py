@@ -5,49 +5,43 @@ home network. The speaker address comes from the user env var SONOS_IP (empty: t
 tool does nothing). Only private addresses are accepted.
 Actions: status, play, pause, next, previous, volume (0-100), volume_up, volume_down,
 mute, unmute, favorites (list the Sonos favorites), play_favorite (start one by name)
-and tv (switch to TV sound). Every change is read back and reported as "Verified: YES/NO".
-apply() and read_state() are also meant for the local home-world helper.
+and tv (switch to TV sound). Every change is read back and reported as
+"Verified: YES/NO". read_state(), now_playing() and list_favorites() are also used by
+the local home-world helper.
 """
 
 from __future__ import annotations
 
 import difflib
 import html
-import ipaddress
 import json
-import os
+import logging
 import re
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, TypedDict
 
-try:  # Windows only: the user's saved environment variables
-    import winreg
-except ImportError:
-    winreg = None
-from datetime import datetime
-from pathlib import Path
-from typing import Any
-from xml.sax.saxutils import escape
-
-from openjarvis.tools import jarvis_home, tool_reply
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
+from openjarvis.tools import device_log, jarvis_home, tool_reply
 from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.tools.tool_reply import InputError
+from openjarvis.tools.user_env import is_private_ip, user_env
+
+logger = logging.getLogger(__name__)
 
 TOOL_NAME = "sonos_control"
-_fail = tool_reply.failure_for(TOOL_NAME)
+_reply = tool_reply.reply_for(TOOL_NAME)
 VOLUME_CAP = 80  # a voice command never sets the volume above this
 VOLUME_STEP = 10  # volume_up / volume_down change by this much
 TIMEOUT = 4  # seconds for one request to the speaker
-READ_BACK_DELAY = 0.6  # seconds before the speaker is read back
-LOG_FILE = Path(jarvis_home.path("sonos-set-log.txt"))
-ACTIONS = (
-    "status", "play", "pause", "next", "previous",
-    "volume", "volume_up", "volume_down", "mute", "unmute",
-    "favorites", "play_favorite", "tv",
-)  # fmt: skip
+SPEAKER_READ_BACK_DELAY = 0.6  # seconds before the speaker is read back
+LOG_FILE = jarvis_home.path("sonos-set-log.txt")
 PLAYING = ("PLAYING", "TRANSITIONING")
+PLAY_ARGS = "<Speed>1</Speed>"
 STOPPED = ("PAUSED_PLAYBACK", "STOPPED")
 LONG_TIMEOUT = 15  # starting a stream can take the speaker several seconds
 PLAY_FAV_DELAY = 1.5  # seconds before a started favorite is read back (radio is slow)
@@ -66,31 +60,56 @@ _CD = (
     "/MediaServer/ContentDirectory/Control",
     "urn:schemas-upnp-org:service:ContentDirectory:1",
 )
+UNREACHABLE = "Cannot reach the speaker (off, asleep or wrong IP?)."
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class SonosError(Exception):
-    """A short, readable problem (shown to the user as the tool reply)."""
+    """The speaker cannot be used, or refused; the message goes to the user. A request
+    that makes no sense raises InputError instead."""
+
+
+class SonosState(TypedDict):
+    state: str  # UPnP transport state, e.g. PLAYING
+    volume: int  # 0-100
+    muted: bool
+    source: str  # "TV" or "stream/other"
+
+
+class Favorite(TypedDict):
+    title: str
+    service: str
+    art: str  # http(s) address of the picture, or ""
+    uri: str
+    meta: str
+    playable: bool  # False for folders
+
+
+def _xml(text: str) -> str:
+    """Text made safe for an XML element."""
+    return html.escape(text, quote=False)
 
 
 def speaker_ip() -> str:
     """The speaker address from SONOS_IP; must be a private network address."""
-    ip = os.environ.get("SONOS_IP", "").strip()
-    if not ip and winreg is not None:  # saved later in the HUD settings: read the user settings
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
-                ip = str(winreg.QueryValueEx(key, "SONOS_IP")[0]).strip()
-        except OSError:
-            ip = ""
+    ip = user_env("SONOS_IP")
     if not ip:
         raise SonosError("SONOS_IP is not set (user environment variable).")
-    try:
-        private = ipaddress.ip_address(ip).is_private
-    except ValueError:
-        private = False
-    if not private:
+    if not is_private_ip(ip):
         raise SonosError("SONOS_IP must be a private network address.")
     return ip
+
+
+def _unreachable(cause: OSError) -> SonosError:
+    """The error for the user; the log keeps whether it was a timeout, a refusal ..."""
+    logger.debug("speaker not reached: %s: %s", type(cause).__name__, cause)
+    return SonosError(UNREACHABLE)
+
+
+def _log_change(action: str, value: int | None = None, name: str | None = None) -> None:
+    """One line in sonos-set-log.txt for a change the speaker was sent."""
+    change = {"action": action, "value": value, "name": name}
+    device_log.append_change(LOG_FILE, json.dumps(change))
 
 
 def _soap(
@@ -126,9 +145,9 @@ def _soap(
             "The speaker refused %s (UPnP error %s). It may not allow this with"
             " the current source (for example next/previous on TV sound)."
             % (action, code.group(1) if code else e.code)
-        ) from None
-    except (urllib.error.URLError, OSError):
-        raise SonosError("Cannot reach the speaker (off, asleep or wrong IP?).") from None
+        ) from e
+    except OSError as e:
+        raise _unreachable(e) from e
 
 
 def _tag(text: str, name: str) -> str:
@@ -136,7 +155,7 @@ def _tag(text: str, name: str) -> str:
     return m.group(1) if m else ""
 
 
-def read_state() -> dict[str, Any]:
+def read_state() -> SonosState:
     """Transport state, volume (0-100), mute and a rough source of the speaker."""
     transport = _soap(_AVT, "GetTransportInfo")
     volume = _soap(_RC, "GetVolume", "<Channel>Master</Channel>")
@@ -151,7 +170,7 @@ def read_state() -> dict[str, Any]:
     }
 
 
-def _describe(st: dict[str, Any]) -> str:
+def _describe(st: SonosState) -> str:
     return "%s, volume %d%%%s, source %s" % (
         st["state"],
         st["volume"],
@@ -161,7 +180,11 @@ def _describe(st: dict[str, Any]) -> str:
 
 
 def _set_volume(level: int) -> None:
-    _soap(_RC, "SetVolume", "<Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>" % level)
+    _soap(
+        _RC,
+        "SetVolume",
+        "<Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>" % level,
+    )
 
 
 def _udn() -> str:
@@ -171,27 +194,28 @@ def _udn() -> str:
             "http://%s:1400/xml/device_description.xml" % speaker_ip(), timeout=TIMEOUT
         ) as resp:
             text = resp.read().decode("utf-8", "replace")
-    except (urllib.error.URLError, OSError):
-        raise SonosError("Cannot reach the speaker (off, asleep or wrong IP?).") from None
+    except OSError as e:
+        raise _unreachable(e) from e
     m = re.search(r"<UDN>uuid:(RINCON_[0-9A-Fa-f]+)</UDN>", text)
     if not m:
         raise SonosError("The speaker did not report its id.")
     return m.group(1)
 
 
-def list_favorites() -> list[dict[str, Any]]:
+def list_favorites() -> list[Favorite]:
     """The Sonos favorites: title, service, art (http only), playable, uri, meta."""
     reply = _soap(
         _CD,
         "Browse",
         "<ObjectID>FV:2</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>"
-        "<Filter>*</Filter><StartingIndex>0</StartingIndex><RequestedCount>100</RequestedCount>"
+        "<Filter>*</Filter><StartingIndex>0</StartingIndex>"
+        "<RequestedCount>100</RequestedCount>"
         "<SortCriteria></SortCriteria>",
         instance=False,
     )
     found = re.search(r"<Result>(.*?)</Result>", reply, re.S)
     didl = html.unescape(found.group(1)) if found else ""
-    out: list[dict[str, Any]] = []
+    out: list[Favorite] = []
     for item in re.findall(r"<item\b.*?</item>", didl, re.S):
         res = re.search(r"<res[^>]*>(.*?)</res>", item, re.S)
         uri = html.unescape(res.group(1)).strip() if res else ""
@@ -209,10 +233,12 @@ def list_favorites() -> list[dict[str, Any]]:
     return [f for f in out if f["title"]]
 
 
-def _find_favorite(name: str, favs: list[dict[str, Any]]) -> dict[str, Any]:
+def _find_favorite(name: str, favs: list[Favorite]) -> Favorite:
     want = name.strip().lower()
     if not want:
-        raise SonosError("play_favorite needs the name of a favorite (see action favorites).")
+        raise InputError(
+            "play_favorite needs the name of a favorite (see action favorites)."
+        )
     exact = [f for f in favs if f["title"].lower() == want]
     if len(exact) == 1:
         return exact[0]
@@ -220,7 +246,7 @@ def _find_favorite(name: str, favs: list[dict[str, Any]]) -> dict[str, Any]:
     if len(part) == 1:
         return part[0]
     if len(part) > 1:
-        raise SonosError(
+        raise InputError(
             "More than one favorite matches '%s': %s."
             % (name, ", ".join(f["title"] for f in part))
         )
@@ -231,33 +257,36 @@ def _find_favorite(name: str, favs: list[dict[str, Any]]) -> dict[str, Any]:
     close = difflib.get_close_matches(want, titles, n=1, cutoff=0.6)
     if close:
         return favs[titles.index(close[0])]
-    raise SonosError(
+    raise InputError(
         "No favorite named '%s'. Favorites: %s."
         % (name, ", ".join(f["title"] for f in favs) or "none")
     )
 
 
-def play_favorite(name: str) -> dict[str, Any]:
-    """Start one favorite by (fuzzy) name; return it. Raises SonosError."""
+def play_favorite(name: str) -> Favorite:
+    """Start one favorite by (fuzzy) name; return it.
+
+    Raises InputError for an unknown name, SonosError when it cannot be played.
+    """
     fav = _find_favorite(name, list_favorites())
     if not fav["playable"]:
         raise SonosError("'%s' is a folder; open it in the Sonos app." % fav["title"])
     uri, meta = fav["uri"], fav["meta"]
-    if uri.startswith(QUEUE_SCHEMES):  # playlists/albums: replace the queue, play from it
+    if uri.startswith(QUEUE_SCHEMES):  # playlists/albums: fill the queue
         _soap(_AVT, "RemoveAllTracksFromQueue")
         _soap(
             _AVT,
             "AddURIToQueue",
             "<EnqueuedURI>%s</EnqueuedURI><EnqueuedURIMetaData>%s</EnqueuedURIMetaData>"
             "<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued>"
-            "<EnqueueAsNext>1</EnqueueAsNext>" % (escape(uri), escape(meta)),
+            "<EnqueueAsNext>1</EnqueueAsNext>" % (_xml(uri), _xml(meta)),
             timeout=LONG_TIMEOUT,
         )
         _soap(
             _AVT,
             "SetAVTransportURI",
-            "<CurrentURI>x-rincon-queue:%s#0</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>"
-            % _udn(),
+            "<CurrentURI>x-rincon-queue:%s#0</CurrentURI>"
+            "<CurrentURIMetaData></CurrentURIMetaData>" % _udn(),
             timeout=LONG_TIMEOUT,
         )
     else:  # radio streams and the like
@@ -265,18 +294,18 @@ def play_favorite(name: str) -> dict[str, Any]:
             _AVT,
             "SetAVTransportURI",
             "<CurrentURI>%s</CurrentURI><CurrentURIMetaData>%s</CurrentURIMetaData>"
-            % (escape(uri), escape(meta)),
+            % (_xml(uri), _xml(meta)),
             timeout=LONG_TIMEOUT,
         )
-    _soap(_AVT, "Play", "<Speed>1</Speed>", timeout=LONG_TIMEOUT)
+    _soap(_AVT, "Play", PLAY_ARGS, timeout=LONG_TIMEOUT)
     return fav
 
 
 def _junk_title(title: str) -> bool:
-    return (
+    return bool(
         not title
         or len(title) > 80
-        or "?" in title
+        or re.search(r"\?\w+=", title)  # a stream address with its options
         or title.startswith("x-")
         or title == "NOT_IMPLEMENTED"
     )
@@ -296,15 +325,19 @@ def now_playing() -> str:
             media = _soap(_AVT, "GetMediaInfo")
         except SonosError:
             return ""
-        station = html.unescape(_tag(html.unescape(_tag(media, "CurrentURIMetaData")), "dc:title"))
-        return "" if _junk_title(station.strip()) else station.strip()
+        station_meta = html.unescape(_tag(media, "CurrentURIMetaData"))
+        station = html.unescape(_tag(station_meta, "dc:title")).strip()
+        return "" if _junk_title(station) else station
     return "%s - %s" % (title, artist) if artist else title
 
 
 def _favorites_text() -> str:
     favs = list_favorites()
     if not favs:
-        return "No Sonos favorites found. Add some in the Sonos app (My Sonos > Favorites)."
+        return (
+            "No Sonos favorites found."
+            " Add some in the Sonos app (My Sonos > Favorites)."
+        )
     ok = [
         "%s (%s)" % (f["title"], f["service"]) if f["service"] else f["title"]
         for f in favs
@@ -319,6 +352,7 @@ def _favorites_text() -> str:
 
 def _play_favorite_text(name: Any) -> tuple[str, bool]:
     fav = play_favorite(str(name or ""))
+    _log_change("play_favorite", name=fav["title"])
     time.sleep(PLAY_FAV_DELAY)
     now = read_state()
     ok = now["state"] in PLAYING
@@ -336,92 +370,126 @@ def _tv_text() -> tuple[str, bool]:
     _soap(
         _AVT,
         "SetAVTransportURI",
-        "<CurrentURI>x-sonos-htastream:%s:spdif</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>"
-        % _udn(),
+        "<CurrentURI>x-sonos-htastream:%s:spdif</CurrentURI>"
+        "<CurrentURIMetaData></CurrentURIMetaData>" % _udn(),
     )
-    time.sleep(READ_BACK_DELAY)
+    _log_change("tv")
+    time.sleep(SPEAKER_READ_BACK_DELAY)
     now = read_state()
     ok = now["source"] == "TV"
-    text = "Switched to TV sound. Now: %s. Verified: %s. (You hear something only while the TV sends sound.)" % (
-        _describe(now),
-        "YES" if ok else "NO",
+    text = (
+        "Switched to TV sound. Now: %s. Verified: %s."
+        " (You hear something only while the TV sends sound.)"
+        % (_describe(now), "YES" if ok else "NO")
     )
     return text, ok
 
 
-def apply(action: str, value: Any = None) -> tuple[str, bool]:
-    """Do one action, read the speaker back, return (text, ok). Raises SonosError."""
-    action = str(action or "status").strip().lower()
-    if action not in ACTIONS:
-        raise SonosError("Unknown action. Use: %s." % ", ".join(ACTIONS))
-    if action == "favorites":
-        return _favorites_text(), True
-    if action == "play_favorite":
-        return _play_favorite_text(value)
-    if action == "tv":
-        return _tv_text()
-    before = read_state()
-    if action == "status":
-        playing = now_playing() if before["state"] in PLAYING else ""
-        extra = ". Playing: %s" % playing if playing else ""
-        return "Sonos: " + _describe(before) + extra, True
-    note, want_vol = "", None
-    if action == "play":
-        _soap(_AVT, "Play", "<Speed>1</Speed>")
-    elif action == "pause":
-        _soap(_AVT, "Pause")
-    elif action == "next":
-        _soap(_AVT, "Next")
-    elif action == "previous":
-        _soap(_AVT, "Previous")
-    elif action in ("mute", "unmute"):
-        flag = 1 if action == "mute" else 0
-        _soap(_RC, "SetMute", "<Channel>Master</Channel><DesiredMute>%d</DesiredMute>" % flag)
-    else:  # volume, volume_up, volume_down
-        if action == "volume":
-            try:
-                target = int(float(value))
-            except (TypeError, ValueError):
-                raise SonosError("volume needs a number 0-100.") from None
-        else:
-            sign = 1 if action == "volume_up" else -1
-            target = before["volume"] + sign * VOLUME_STEP
-        want_vol = max(0, min(VOLUME_CAP, target))
-        if want_vol != target and target > VOLUME_CAP:
-            note = " (limited to the cap of %d%%)" % VOLUME_CAP
-        _set_volume(want_vol)
-    time.sleep(READ_BACK_DELAY)
+def _status_text() -> tuple[str, bool]:
     now = read_state()
-    ok = True
-    if action == "play":
-        ok = now["state"] in PLAYING
-    elif action == "pause":
-        ok = now["state"] in STOPPED
-    elif action in ("mute", "unmute"):
-        ok = now["muted"] == (action == "mute")
-    elif want_vol is not None:
-        ok = now["volume"] == want_vol
-    text = "Sent %s%s. Now: %s. Verified: %s." % (
-        action,
-        note,
+    playing = now_playing() if now["state"] in PLAYING else ""
+    extra = ". Playing: %s" % playing if playing else ""
+    return "Sonos: " + _describe(now) + extra, True
+
+
+def _sent_text(what: str, confirmed: Callable[[SonosState], bool]) -> tuple[str, bool]:
+    """Wait, read the speaker back and say whether it shows the change."""
+    time.sleep(SPEAKER_READ_BACK_DELAY)
+    now = read_state()
+    ok = confirmed(now)
+    text = "Sent %s. Now: %s. Verified: %s." % (
+        what,
         _describe(now),
         "YES" if ok else "NO",
     )
-    if action in ("next", "previous"):
-        text = "Sent %s. Now: %s. (No read-back possible for track skips.)" % (
-            action,
-            _describe(now),
-        )
     return text, ok
 
 
-def _log(params: dict[str, Any]) -> None:
+@dataclass(frozen=True)
+class _Command:
+    """One fixed command and the speaker state that confirms it."""
+
+    service: tuple[str, str]
+    name: str
+    args: str
+    confirmed: Callable[[SonosState], bool]
+
+
+_MUTE_ARGS = "<Channel>Master</Channel><DesiredMute>%d</DesiredMute>"
+_COMMANDS = {
+    "play": _Command(_AVT, "Play", PLAY_ARGS, lambda s: s["state"] in PLAYING),
+    "pause": _Command(_AVT, "Pause", "", lambda s: s["state"] in STOPPED),
+    "mute": _Command(_RC, "SetMute", _MUTE_ARGS % 1, lambda s: s["muted"]),
+    "unmute": _Command(_RC, "SetMute", _MUTE_ARGS % 0, lambda s: not s["muted"]),
+}
+
+
+def _command_text(action: str) -> tuple[str, bool]:
+    command = _COMMANDS[action]
+    _soap(command.service, command.name, command.args)
+    _log_change(action)
+    return _sent_text(action, command.confirmed)
+
+
+def _skip_text(action: str) -> tuple[str, bool]:
+    _soap(_AVT, "Next" if action == "next" else "Previous")
+    _log_change(action)
+    time.sleep(SPEAKER_READ_BACK_DELAY)
+    text = "Sent %s. Now: %s. (No read-back possible for track skips.)" % (
+        action,
+        _describe(read_state()),
+    )
+    return text, True
+
+
+def _volume_level(value: Any) -> int:
     try:
-        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with LOG_FILE.open("a", encoding="utf-8") as f:
-            f.write("%s %s\n" % (datetime.now().isoformat(timespec="seconds"), json.dumps(params)))
-    except OSError:
-        pass  # logging must never break the tool
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):  # OverflowError: infinity
+        raise InputError("volume needs a number 0-100.") from None
+
+
+def _change_volume(action: str, target: int) -> tuple[str, bool]:
+    """Set the volume within 0 to VOLUME_CAP and read it back."""
+    level = max(0, min(VOLUME_CAP, target))
+    note = " (limited to the cap of %d%%)" % VOLUME_CAP if target > VOLUME_CAP else ""
+    _set_volume(level)
+    _log_change(action, value=level)
+    return _sent_text(action + note, lambda s: s["volume"] == level)
+
+
+def _step_volume(action: str, step: int) -> tuple[str, bool]:
+    return _change_volume(action, read_state()["volume"] + step)
+
+
+# action -> what to do with its value; each returns (text, ok)
+_HANDLERS: dict[str, Callable[[Any], tuple[str, bool]]] = {
+    "status": lambda _v: _status_text(),
+    "play": lambda _v: _command_text("play"),
+    "pause": lambda _v: _command_text("pause"),
+    "next": lambda _v: _skip_text("next"),
+    "previous": lambda _v: _skip_text("previous"),
+    "volume": lambda v: _change_volume("volume", _volume_level(v)),
+    "volume_up": lambda _v: _step_volume("volume_up", VOLUME_STEP),
+    "volume_down": lambda _v: _step_volume("volume_down", -VOLUME_STEP),
+    "mute": lambda _v: _command_text("mute"),
+    "unmute": lambda _v: _command_text("unmute"),
+    "favorites": lambda _v: (_favorites_text(), True),
+    "play_favorite": _play_favorite_text,
+    "tv": lambda _v: _tv_text(),
+}
+ACTIONS = tuple(_HANDLERS)
+
+
+def run_action(action: str, value: Any = None) -> tuple[str, bool]:
+    """Do one action, read the speaker back, return (text, ok).
+
+    Raises InputError for a bad request, SonosError for trouble with the speaker.
+    """
+    handler = _HANDLERS.get(str(action or "status").strip().lower())
+    if handler is None:
+        raise InputError("Unknown action. Use: %s." % ", ".join(ACTIONS))
+    return handler(value)
 
 
 @ToolRegistry.register(TOOL_NAME)
@@ -441,24 +509,32 @@ class SonosControlTool(BaseTool):
             parameters={
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "description": "one of: " + ", ".join(ACTIONS)},
-                    "value": {"type": "integer", "description": "volume 0-100 (only for action volume)"},
-                    "name": {"type": "string", "description": "favorite name (only for action play_favorite)"},
+                    "action": {
+                        "type": "string",
+                        "enum": list(ACTIONS),
+                        "description": "one of: " + ", ".join(ACTIONS),
+                    },
+                    "value": {
+                        "type": "integer",
+                        "description": "volume 0-100 (only for action volume)",
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "favorite name (only for action play_favorite)",
+                    },
                 },
                 "required": ["action"],
             },
             category="smart-home",
         )
 
+    @tool_reply.errors_as_replies(
+        TOOL_NAME, "Sonos error", {SonosError: "{label}: {error}"}
+    )
     def execute(self, **params: Any) -> ToolResult:
-        _log({k: params.get(k) for k in ("action", "value", "name")})
-        try:
-            action = params.get("action", "status")
-            is_fav = str(action).strip().lower() == "play_favorite"
-            arg = params.get("name") if is_fav and params.get("name") else params.get("value")
-            text, ok = apply(action, arg)
-            return tool_reply.reply(TOOL_NAME, text, ok)
-        except SonosError as e:
-            return _fail("Sonos error: %s" % e)
-        except Exception as e:  # any other problem becomes a short tool reply
-            return _fail("Sonos error: %s" % type(e).__name__)
+        action = str(params.get("action") or "status")
+        value = params.get("value")
+        if action.strip().lower() == "play_favorite":
+            value = params.get("name") or value
+        text, ok = run_action(action, value)
+        return _reply(text, ok)

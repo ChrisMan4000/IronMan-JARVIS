@@ -9,7 +9,6 @@ The old login file is kept aside and put back if the new login is not approved.
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -17,85 +16,120 @@ import threading
 import time
 from pathlib import Path
 
-from helper_http import Handler, need_trusted, query, send
+from helper_http import Reply, trusted_tool_route
 
-from openjarvis.tools.tado_heating import TOKEN_FILE
+from openjarvis.tools import tado_heating
 
-TOKEN = Path(TOKEN_FILE)
-OLD = Path(str(TOKEN) + ".old")
+# tado_login.py prints its link after this word; login_link() reads it from the output.
+LINK_PREFIX = "LOGIN_URL "
 SCRIPT = Path(__file__).with_name("tado_login.py")
 LOG = Path(tempfile.gettempdir()) / "jarvis-tado-setup.txt"
-LINK = re.compile(r"https://[^\s\"'<>]*tado\.com[^\s\"'<>]*user_code[^\s\"'<>]*")
 LOGIN_SECONDS = 330  # a device code lives about 5 minutes
+KILL_SECONDS = 10  # Windows ends a killed process almost at once
+LINK_TRIES = 40  # how often to look for the login link ...
+LINK_DELAY = 0.5  # ... and the seconds between two looks
 
-_lock = threading.Lock()
-_proc: subprocess.Popen | None = None
-_failed = False
+
+def login_link(output: str) -> str | None:
+    """The login link in the output of tado_login.py, once its line is complete."""
+    for line in output.splitlines(keepends=True):
+        if line.startswith(LINK_PREFIX) and line.endswith("\n"):
+            return line.removeprefix(LINK_PREFIX).strip()
+    return None
 
 
-def _watch(proc: subprocess.Popen) -> None:
-    """Wait for the login to end, then keep the new token or put the old one back."""
-    global _proc, _failed
-    try:
-        proc.wait(timeout=LOGIN_SECONDS)
-    except subprocess.TimeoutExpired:
+class TadoLogin:
+    """At most one running tado_login.py, and the login file it replaces."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._running: subprocess.Popen[bytes] | None = None
+        self._failed = False
+
+    @property
+    def _token(self) -> Path:
+        """The login file of the Tado tool."""
+        return Path(tado_heating.TOKEN_FILE)
+
+    @property
+    def _old_token(self) -> Path:
+        return self._token.with_name(self._token.name + ".old")
+
+    def _restore_token(self) -> None:
+        if self._old_token.is_file():
+            self._old_token.replace(self._token)
+
+    def _launch(self) -> subprocess.Popen[bytes]:
+        """Move the login file aside and start tado_login.py; it is put back when the
+        start fails, because then no login follows that could replace it."""
+        if self._token.is_file():
+            self._token.replace(self._old_token)
+        try:
+            with LOG.open("wb") as out:
+                return subprocess.Popen(  # noqa: S603 - fixed local script
+                    [sys.executable, "-u", str(SCRIPT)],
+                    env={**os.environ, "JARVIS_TADO_NO_BROWSER": "1"},
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+        except Exception:
+            self._restore_token()
+            raise
+
+    def _finish(self, proc: subprocess.Popen[bytes]) -> None:
+        """Wait for the login to end; keep the new token or put the old one back."""
+        try:
+            proc.wait(timeout=LOGIN_SECONDS)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        with self._lock:
+            if proc is not self._running:  # a newer code replaced this one
+                return
+            self._running = None
+            self._failed = not (proc.returncode == 0 and self._token.is_file())
+            if self._failed:
+                self._restore_token()
+            else:
+                self._old_token.unlink(missing_ok=True)
+
+    def start(self) -> Reply:
+        with self._lock:
+            if self._running is not None:
+                self._running.kill()
+                self._running.wait(timeout=KILL_SECONDS)
+                self._running = None
+            self._failed = True  # until the new login runs
+            proc = self._launch()
+            self._running, self._failed = proc, False
+        threading.Thread(target=self._finish, args=(proc,), daemon=True).start()
+        for _ in range(LINK_TRIES):
+            link = login_link(LOG.read_text(errors="replace"))
+            if link:
+                return {"ok": True, "url": link}
+            if proc.poll() is not None:
+                break
+            time.sleep(LINK_DELAY)
         proc.kill()
-        proc.wait()
-    with _lock:
-        if proc is not _proc:  # a newer code replaced this one
-            return
-        _failed = not (proc.returncode == 0 and TOKEN.is_file())
-        if not _failed:
-            OLD.unlink(missing_ok=True)
-        elif OLD.is_file():
-            OLD.replace(TOKEN)
-        _proc = None
+        return {"ok": False, "text": "Tado gave no login link. Try again later."}
+
+    def status(self) -> Reply:
+        with self._lock:
+            if self._running is not None:
+                state = "waiting"
+            elif self._failed:
+                state = "failed"
+            else:
+                state = "logged_in" if self._token.is_file() else "none"
+        return {"ok": True, "state": state}
 
 
-def _start() -> dict:
-    global _proc, _failed
-    with _lock:
-        if _proc is not None:
-            _proc.kill()
-            _proc.wait()
-        if TOKEN.is_file():
-            TOKEN.replace(OLD)
-        with LOG.open("wb") as out:
-            _proc = subprocess.Popen(  # noqa: S603 - fixed local script
-                [sys.executable, "-u", str(SCRIPT)],
-                env={**os.environ, "JARVIS_TADO_NO_BROWSER": "1"},
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-        proc, _failed = _proc, False
-    threading.Thread(target=_watch, args=(proc,), daemon=True).start()
-    for _ in range(40):
-        found = LINK.search(LOG.read_text(errors="replace"))
-        if found:
-            return {"ok": True, "url": found.group(0).rstrip(".,)")}
-        if proc.poll() is not None:
-            break
-        time.sleep(0.5)
-    proc.kill()
-    return {"ok": False, "text": "Tado gave no login link. Try again later."}
+login = TadoLogin()
 
 
-def _status() -> dict:
-    if _proc is not None:
-        return {"ok": True, "state": "waiting"}
-    if _failed:
-        return {"ok": True, "state": "failed"}
-    return {"ok": True, "state": "logged_in" if TOKEN.is_file() else "none"}
+def tado_setup_reply(q: dict[str, str]) -> Reply:
+    return login.start() if q.get("action") == "start" else login.status()
 
 
-def serve_tado_setup(h: Handler) -> None:
-    """HUD-only: start a new Tado login or ask how it is going."""
-    if not need_trusted(h):
-        return
-    start = query(h).get("action") == "start"
-    try:
-        reply = _start() if start else _status()
-    except Exception as exc:  # the HUD must never see a stack trace
-        reply = {"ok": False, "text": "tado setup error: %s" % type(exc).__name__}
-    send(h, 200, reply)
+serve_tado_setup = trusted_tool_route("tado setup", tado_setup_reply)

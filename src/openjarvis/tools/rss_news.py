@@ -27,6 +27,7 @@ from openjarvis.tools import tool_reply
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 
 TOOL_NAME = "rss_news"
+_reply = tool_reply.reply_for(TOOL_NAME)
 # Short names the model may use. To add a feed: one line here + the name in the
 # description below.
 FEEDS = {
@@ -58,9 +59,6 @@ UNTRUSTED_NOTE = (
 
 class FeedError(Exception):
     """The feed cannot be used; the message is safe to show to the user."""
-
-
-_fail = tool_reply.failure_for(TOOL_NAME)
 
 
 # ------------------------------------------------------------------- address safety
@@ -115,7 +113,7 @@ def download(url: str) -> bytes:
         # Only public https URLs reach here (feed_url / _SafeRedirect).
         with opener.open(req, timeout=TIMEOUT) as r:  # nosec B310
             data = r.read(MAX_BYTES + 1)
-    except (urllib.error.URLError, OSError) as exc:
+    except OSError as exc:
         raise FeedError("The feed did not answer (%s)." % type(exc).__name__) from exc
     if len(data) > MAX_BYTES:
         raise FeedError("Feed too large.")
@@ -208,16 +206,8 @@ class RssNewsTool(BaseTool):
             category="news",
         )
 
+    @tool_reply.errors_as_replies(TOOL_NAME, "RSS error", {FeedError: "{error}"})
     def execute(self, **params: Any) -> ToolResult:
-        try:
-            url = feed_url(str(params.get("feed") or DEFAULT_FEED).strip())
-            lines = headlines(download(url), _limit(params.get("limit")))
-        except FeedError as e:
-            return _fail(str(e))
-        except Exception as e:  # anything unexpected becomes a short tool reply
-            return _fail("RSS error: %s" % type(e).__name__)
-        return ToolResult(
-            tool_name=TOOL_NAME,
-            content="Source: %s\n%s\n%s" % (url, "\n".join(lines), UNTRUSTED_NOTE),
-            success=True,
-        )
+        url = feed_url(str(params.get("feed") or DEFAULT_FEED).strip())
+        lines = headlines(download(url), _limit(params.get("limit")))
+        return _reply("Source: %s\n%s\n%s" % (url, "\n".join(lines), UNTRUSTED_NOTE))

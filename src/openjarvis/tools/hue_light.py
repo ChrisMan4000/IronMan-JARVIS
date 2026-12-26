@@ -11,14 +11,15 @@ by the local home-world helper.
 from __future__ import annotations
 
 import json
+import math
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
-from openjarvis.tools import tool_reply
-from openjarvis.tools import hue_bridge
+from openjarvis.tools import hue_bridge, tool_reply
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 from openjarvis.tools.hue_colors import (
     COLORS,
@@ -27,12 +28,16 @@ from openjarvis.tools.hue_colors import (
     white_hex,
     xy_to_hex,
 )
+from openjarvis.tools.tool_reply import InputError
 
 TOOL_NAME = "hue_light"
+_reply = tool_reply.reply_for(TOOL_NAME)
 LAMP_FILLER = ("the", "light", "lights", "lamp", "lamps", "hue", "my", "in", "on", "at")
-READ_BACK_DELAY = 0.6  # seconds before a single lamp reports its new state
+LAMP_READ_BACK_DELAY = 0.6  # seconds before a single lamp reports its new state
 BRI_MAX = 254  # the bridge's brightness scale is 1-254
 PERCENT_TO_BRI = BRI_MAX / 100
+BRI_TOLERANCE = 2  # percent; rounding on the way to the bridge and back
+_HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 
 
 class LampCapabilities(TypedDict):
@@ -50,9 +55,6 @@ class LampInfo(LampCapabilities):
     reachable: bool
     bri: int | None  # percent, None when the lamp cannot be dimmed
     hex: str  # approximate display colour
-
-
-_fail = tool_reply.failure_for(TOOL_NAME)
 
 
 def lamp_capabilities(lamp: dict[str, Any]) -> LampCapabilities:
@@ -97,20 +99,36 @@ class LampChange:
     kelvin: float | str | None = None
 
 
+def _given(value: object) -> bool:
+    return value not in (None, "")
+
+
+def _number(value: float | str | None, name: str) -> float:
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError):
+        number = math.nan
+    if not math.isfinite(number):
+        raise InputError("%s must be a number." % name)
+    return number
+
+
 def lamp_state_body(change: LampChange) -> dict[str, Any]:
-    """The bridge's state body for a change. Raises ValueError for an unknown colour."""
+    """The bridge's state body for a change. Raises InputError for an unknown colour
+    or something that is no number."""
     body: dict[str, Any] = {}
     if change.on is not None:
         body["on"] = bool(change.on)
-    if change.bri is not None:
-        body["bri"] = max(1, min(BRI_MAX, round(float(change.bri) * PERCENT_TO_BRI)))
+    if _given(change.bri):
+        bri = round(_number(change.bri, "brightness") * PERCENT_TO_BRI)
+        body["bri"] = max(1, min(BRI_MAX, bri))
     if change.color:
         hx = COLORS.get(change.color.lower().strip(), change.color.strip())
-        if not (hx.startswith("#") and len(hx) == 7):
-            raise ValueError("unknown colour")
+        if not _HEX_COLOR.fullmatch(hx):
+            raise InputError("unknown colour")
         body["xy"] = hex_to_xy(hx)
     if change.kelvin:
-        body["ct"] = kelvin_to_mired(float(change.kelvin))
+        body["ct"] = kelvin_to_mired(max(1.0, _number(change.kelvin, "kelvin")))
     if body.keys() & {"bri", "xy", "ct"}:
         body.setdefault("on", True)
     return body
@@ -119,8 +137,8 @@ def lamp_state_body(change: LampChange) -> dict[str, Any]:
 def set_lamp(lid: str, change: LampChange) -> list[dict[str, Any]]:
     """Send one state change to a lamp; return the bridge's per-field success entries.
 
-    Raises ValueError for an unknown colour, hue_bridge.HueBridgeError when the bridge
-    refuses, OSError on network trouble.
+    Raises InputError for a bad colour or number, hue_bridge.HueBridgeError when the
+    bridge refuses, OSError on network trouble.
     """
     return hue_bridge.request("/lights/%s/state" % lid, lamp_state_body(change))
 
@@ -149,40 +167,52 @@ def find_lamp(
 
 
 def _room_lamp_ids(room: str) -> set[str] | None:
-    """Lamp ids of the named room, matched like hue_set (None: search all lamps)."""
+    """Lamp ids of the named room, matched like hue_set (None: search all lamps).
+
+    An unknown room raises UnknownRoom: searching the whole house instead could
+    switch a lamp in another room.
+    """
     if not room:
         return None
     groups = hue_bridge.request("/groups")
-    match = hue_bridge.find_room(groups, room)
-    return (
-        None if match is None else {str(x) for x in groups[match[0]].get("lights", [])}
-    )
+    gid, _name = hue_bridge.match_room(groups, room)
+    return {str(x) for x in groups[gid].get("lights", [])}
 
 
-def _unsupported(lamp: dict[str, Any], color: str, kelvin: Any, bri: Any) -> str:
-    """Why the request does not fit this lamp, or "" when it does."""
+def _check_supported(lamp: dict[str, Any], change: LampChange) -> None:
+    """Raise InputError when the lamp cannot do what the change asks for."""
     c, name = lamp_capabilities(lamp), lamp.get("name")
-    if color and not c["color"]:
-        return "%s cannot show colours (white lamp)." % name
-    if kelvin and not c["ct"]:
-        return "%s has no white temperature setting." % name
-    if bri is not None and not c["dim"]:
-        return "%s cannot be dimmed." % name
-    return ""
+    if change.color and not c["color"]:
+        raise InputError("%s cannot show colours (white lamp)." % name)
+    if change.kelvin and not c["ct"]:
+        raise InputError("%s has no white temperature setting." % name)
+    if _given(change.bri) and not c["dim"]:
+        raise InputError("%s cannot be dimmed." % name)
 
 
-def _read_back_report(lid: str, reply: Any, want_on: bool | None) -> tuple[str, bool]:
-    """Wait, read the lamp back, describe it; ok = reachable and on/off as asked."""
-    time.sleep(READ_BACK_DELAY)
+def _shows(now: LampInfo, change: LampChange) -> bool:
+    """True when the lamp has the asked on/off and brightness. Colour and temperature
+    are not compared: a lamp shows the nearest tone it can make."""
+    sent = lamp_state_body(change)
+    if not now["reachable"] or now["on"] != sent.get("on", now["on"]):
+        return False
+    if not now["on"] or "bri" not in sent or now["bri"] is None:
+        return True
+    return abs(now["bri"] - sent["bri"] / PERCENT_TO_BRI) <= BRI_TOLERANCE
+
+
+def _read_back_report(lid: str, reply: Any, change: LampChange) -> tuple[str, bool]:
+    """Wait, read the lamp back, describe it; ok = it did what was asked."""
+    time.sleep(LAMP_READ_BACK_DELAY)
     now = lamp_info(lid, hue_bridge.request("/lights/%s" % lid))
-    ok = (want_on is None or now["on"] == want_on) and now["reachable"]
+    ok = _shows(now, change)
     text = "Sent to lamp %s. Bridge reply: %s. Now: %s%s%s. Verified: %s." % (
         now["name"],
         json.dumps(reply)[:200],
         "ON" if now["on"] else "OFF",
         "" if now["bri"] is None else ", %d%%" % now["bri"],
         "" if not now["color"] else ", colour " + now["hex"],
-        "YES" if ok else "NO (lamp unreachable?)",
+        "YES" if ok else "NO" if now["reachable"] else "NO (lamp unreachable?)",
     )
     return text, ok
 
@@ -231,29 +261,28 @@ class HueLightTool(BaseTool):
             category="smart-home",
         )
 
+    @tool_reply.errors_as_replies(TOOL_NAME, "Hue error", hue_bridge.KNOWN_ERRORS)
     def execute(self, **params: Any) -> ToolResult:
-        hue_bridge.log_call(TOOL_NAME, params)
-        want_on = hue_bridge.power_state(params.get("state"))
-        if params.get("state") and want_on is None:
-            return _fail("state must be on or off.")
-        color = params.get("color") or ""
-        kelvin, bri = params.get("kelvin"), params.get("brightness")
-        try:
-            lights = hue_bridge.request("/lights")
-            room = str(params.get("room", "") or "").strip()
-            lid = find_lamp(
-                lights, str(params.get("light", "")).strip(), _room_lamp_ids(room)
+        state = params.get("state")
+        change = LampChange(
+            on=hue_bridge.required_power_state(state) if state else None,
+            bri=params.get("brightness"),
+            color=params.get("color") or "",
+            kelvin=params.get("kelvin"),
+        )
+        if not lamp_state_body(change):
+            raise InputError("Say what to change: state, brightness, color or kelvin.")
+        lights = hue_bridge.request("/lights")
+        room = str(params.get("room", "") or "").strip()
+        name = str(params.get("light", "")).strip()
+        lid = find_lamp(lights, name, _room_lamp_ids(room))
+        if lid is None:
+            names = sorted(lamp.get("name", "?") for lamp in lights.values())
+            raise InputError(
+                "No such lamp (or not unique). Lamps: %s" % ", ".join(names)
             )
-            if lid is None:
-                names = sorted(lamp.get("name", "?") for lamp in lights.values())
-                return _fail(
-                    "No such lamp (or not unique). Lamps: %s" % ", ".join(names)
-                )
-            problem = _unsupported(lights[lid], color, kelvin, bri)
-            if problem:
-                return _fail(problem)
-            reply = set_lamp(lid, LampChange(want_on, bri, color, kelvin))
-            text, ok = _read_back_report(lid, reply, want_on)
-            return ToolResult(tool_name=TOOL_NAME, content=text, success=ok)
-        except Exception as e:  # any bridge/network problem becomes a short tool reply
-            return _fail("Hue error: %s" % hue_bridge.error_text(e))
+        _check_supported(lights[lid], change)
+        answer = set_lamp(lid, change)
+        hue_bridge.log_change(TOOL_NAME, params)
+        text, ok = _read_back_report(lid, answer, change)
+        return _reply(text, ok)

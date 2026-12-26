@@ -18,24 +18,30 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import getpass
-import hashlib
-import hmac
+import contextlib
 import json
-import os
+import logging
 import re
-import secrets
 import sys
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TypedDict
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import uvicorn
 import websockets
+from gateway_auth import (
+    SESSION_SECONDS,
+    LoginLockout,
+    cookie_valid,
+    gateway_dir,
+    load_auth,
+    make_cookie,
+    password_matches,
+    set_password,
+)
 from helper_http import HELPER_URL  # tools\\helper_http.py (stdlib only)
 from starlette.applications import Starlette
 from starlette.background import BackgroundTask
@@ -49,27 +55,13 @@ from starlette.responses import (
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-GATEWAY_DIR = Path(
-    os.environ.get("JARVIS_GATEWAY_DIR") or (Path.home() / ".openjarvis" / "gateway")
-)
-AUTH_FILE = GATEWAY_DIR / "auth.json"
-# Local dashboards shown under /<name>/. The helper starts one with /<name>?phone=1.
-APPS_FILE = GATEWAY_DIR / "apps.json"
+logger = logging.getLogger(__name__)
+
 APP_START_SECONDS = 20  # do not start the same dashboard again within this time
 # Their pages ask for /api/... at the root, which is the Jarvis server here.
 APP_ROOT_PATHS = re.compile(rb"""(["'`(])/(?=api/|vendor/|favicon\.ico)""")
+REWRITTEN_TYPES = re.compile(r"text/(html|css|javascript)|application/javascript")
 COOKIE = "jarvis_gw"
-SECONDS_PER_DAY = 24 * 60 * 60
-SESSION_SECONDS = 30 * SECONDS_PER_DAY  # a login lasts 30 days
-PBKDF2_ITERATIONS = 200000
-MIN_PASSWORD = 8  # shortest password --set-password accepts
-# A user env var may lower it on one machine (home LAN only, your own risk).
-try:
-    MIN_PASSWORD = max(1, int(os.environ["JARVIS_GATEWAY_MIN_PASSWORD"]))
-except (KeyError, ValueError):
-    pass
-MAX_TRIES = 5  # wrong passwords in a row before a lockout
-LOCKOUT_SECONDS = 300
 # The services behind the gateway (all on this PC only).
 WAKE_URL = "http://127.0.0.1:8766"
 VOICE_URL = "http://127.0.0.1:8767"
@@ -100,135 +92,14 @@ PUBLIC_PATHS = {
 }
 
 
-class GatewayAuth(TypedDict):
-    """auth.json: salt and hash of the password, secret that signs the cookies."""
-
-    salt: str
-    hash: str
-    secret: str
-
-
-# ------------------------------------------------------------------------- password
-def load_auth() -> GatewayAuth | None:
-    try:
-        return json.loads(AUTH_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # no password set yet, or a damaged file
-        return None
-
-
-def hash_password(pw: str, salt: bytes) -> bytes:
-    return hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, PBKDF2_ITERATIONS)
-
-
-def password_matches(auth: GatewayAuth | None, pw: str) -> bool:
-    if not auth:
-        return False
-    return hmac.compare_digest(
-        hash_password(pw, bytes.fromhex(auth["salt"])).hex(), auth["hash"]
-    )
-
-
-def new_auth(pw: str) -> GatewayAuth:
-    """Salt, password hash and a fresh cookie secret (so old logins stop working)."""
-    salt = os.urandom(16)
-    return {
-        "salt": salt.hex(),
-        "hash": hash_password(pw, salt).hex(),
-        "secret": secrets.token_hex(32),
-    }
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    """Write fully to a .tmp file, then swap it in: never a half-written file."""
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def set_password() -> int:
-    p1 = getpass.getpass(
-        "New gateway password (at least %d characters): " % MIN_PASSWORD
-    )
-    p2 = getpass.getpass("Repeat it: ")
-    if p1 != p2:
-        print("The two entries differ. Nothing saved.")
-        return 1
-    if len(p1) < MIN_PASSWORD:
-        print("Too short (minimum %d). Nothing saved." % MIN_PASSWORD)
-        return 1
-    GATEWAY_DIR.mkdir(parents=True, exist_ok=True)
-    _write_atomic(AUTH_FILE, json.dumps(new_auth(p1)))
-    print("Password saved. All old logins are now invalid.")
-    return 0
-
-
-# ------------------------------------------------------------------- session cookie
-def sign(secret: str, expires: object) -> str:
-    return hmac.new(
-        bytes.fromhex(secret), str(expires).encode(), hashlib.sha256
-    ).hexdigest()
-
-
-def make_cookie(auth: GatewayAuth) -> str:
-    """Cookie "<expiry>.<signature>": only valid until expiry, with this secret."""
-    expires = int(time.time()) + SESSION_SECONDS
-    return f"{expires}.{sign(auth['secret'], expires)}"
-
-
-def cookie_valid(auth: GatewayAuth | None, cookie: str) -> bool:
-    if not auth or "." not in cookie:
-        return False
-    expires, signature = cookie.split(".", 1)
-    try:
-        if int(expires) < time.time():
-            return False
-    except ValueError:
-        return False
-    return hmac.compare_digest(signature, sign(auth["secret"], expires))
+# ---------------------------------------------------------------------------- login
+lockout = LoginLockout()
 
 
 def authed(request: HTTPConnection) -> bool:
     return cookie_valid(load_auth(), request.cookies.get(COOKIE, ""))
 
 
-# -------------------------------------------------------------------------- lockout
-class LoginLockout:
-    """Wrong passwords per address; MAX_TRIES in a row lock it for LOCKOUT_SECONDS.
-
-    Only the gateway's one event loop uses it, so it needs no lock.
-    """
-
-    def __init__(self) -> None:
-        self._tries: dict[str, int] = {}
-        self._locked_until: dict[str, float] = {}
-
-    def clear(self) -> None:
-        self._tries.clear()
-        self._locked_until.clear()
-
-    def locked_out(self, ip: str) -> bool:
-        return self._locked_until.get(ip, 0.0) > time.time()
-
-    def record_failure(self, ip: str) -> None:
-        tries = self._tries.get(ip, 0) + 1
-        if tries >= MAX_TRIES:
-            self._tries.pop(ip, None)
-            self._locked_until[ip] = time.time() + LOCKOUT_SECONDS
-        else:
-            self._tries[ip] = tries
-
-    def record_success(self, ip: str) -> None:
-        self._tries.pop(ip, None)
-        self._locked_until.pop(ip, None)
-
-
-lockout = LoginLockout()
-locked_out = lockout.locked_out
-record_failure = lockout.record_failure
-record_success = lockout.record_success
-
-
-# ---------------------------------------------------------------------------- pages
 PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>J.A.R.V.I.S.</title><style>
@@ -238,12 +109,13 @@ form{border:1px solid #19d3ff55;padding:28px;width:min(86vw,320px);background:#0
 h1{font-size:18px;letter-spacing:6px;margin:0 0 18px;text-align:center}
 input{width:100%;box-sizing:border-box;padding:12px;background:#050b12;color:#19d3ff;
 border:1px solid #19d3ff55;font-size:16px;margin-bottom:12px}
-button{width:100%;padding:12px;background:#19d3ff22;color:#19d3ff;border:1px solid #19d3ff;
-font-size:16px;letter-spacing:3px}
+button{width:100%;padding:12px;background:#19d3ff22;color:#19d3ff;
+border:1px solid #19d3ff;font-size:16px;letter-spacing:3px}
 p{color:#ff9a3d;font-size:13px;text-align:center;margin:0 0 12px}
 </style></head><body><form method="post" action="">
 <h1>J.A.R.V.I.S.</h1>%MSG%
-<input type="password" name="pw" placeholder="password" autofocus autocomplete="current-password">
+<input type="password" name="pw" placeholder="password" autofocus
+ autocomplete="current-password">
 <button type="submit">ENTER</button></form></body></html>"""
 
 
@@ -258,18 +130,21 @@ async def login(request: Request) -> Response:
     ip = request.client.host if request.client else "?"
     if request.method == "GET":
         return login_page()
-    if locked_out(ip):
+    if from_other_website(request):
+        return refused_elsewhere()
+    if lockout.locked_out(ip):
         return login_page("Too many tries. Wait 5 minutes.", 429)
     form = parse_qs((await request.body()).decode("utf-8", "ignore"))
     auth = load_auth()
-    if not password_matches(auth, (form.get("pw") or [""])[0]):
-        record_failure(ip)
+    if auth is None or not password_matches(auth, (form.get("pw") or [""])[0]):
+        lockout.record_failure(ip)
         return login_page("Wrong password.", 401)
-    record_success(ip)
+    lockout.record_success(ip)
     wanted = request.query_params.get("next", "")
-    app_name = app_of(wanted)  # back to the dashboard that asked, never to another site
+    # Back to the dashboard that asked, never to another site.
+    dashboard = dashboards.find(wanted)
     resp = RedirectResponse(
-        f"/{app_name[0]}/" if app_name else "/hud.html", status_code=303
+        f"/{dashboard.name}/" if dashboard else "/hud.html", status_code=303
     )
     resp.set_cookie(
         COOKIE,
@@ -284,40 +159,67 @@ async def login(request: Request) -> Response:
 
 
 async def logout(request: Request) -> Response:
+    if from_other_website(request):
+        return refused_elsewhere()
     resp = RedirectResponse("/login", status_code=303)
     resp.delete_cookie(COOKIE, path="/")
     return resp
 
 
-# ----------------------------------------------------------------------- forwarding
-def app_of(path: str) -> tuple[str, int] | None:
-    """(name, port) of the local dashboard this path belongs to."""
-    try:
-        apps = json.loads(APPS_FILE.read_text(encoding="utf-8"))
-        name = path.split("/")[1]
-        if re.fullmatch(r"[a-z0-9-]+", name) and name in apps:
-            return name, int(apps[name])
-    except (OSError, ValueError, TypeError, IndexError):
-        pass
-    return None
+# -------------------------------------------------------------------- local dashboards
+class Dashboard(NamedTuple):
+    """A local web app of apps.json, shown under /<name>/."""
+
+    name: str
+    port: int
 
 
-_app_started: dict[str, float] = {}
+class Dashboards:
+    """The dashboards of apps.json, and when each was last asked to start (the helper
+    starts one with /<name>?phone=1).
+
+    apps.json is read on every call: the helper writes it while the gateway runs.
+    """
+
+    def __init__(self) -> None:
+        self._started_at: dict[str, float] = {}
+        self._reported = ""  # last apps.json error, logged once and not per request
+
+    def _report(self, error: Exception) -> None:
+        if str(error) != self._reported:
+            self._reported = str(error)
+            logger.warning("apps.json cannot be used: %s", error)
+
+    def find(self, path: str) -> Dashboard | None:
+        """The dashboard this path belongs to."""
+        _before, _slash, rest = path.partition("/")
+        name = rest.partition("/")[0]
+        if not re.fullmatch(r"[a-z0-9-]+", name):
+            return None
+        try:
+            apps = json.loads((gateway_dir() / "apps.json").read_text("utf-8"))
+            return Dashboard(name, int(apps[name])) if name in apps else None
+        except FileNotFoundError:  # no dashboards on this PC
+            return None
+        except (OSError, ValueError, TypeError) as exc:
+            self._report(exc)
+            return None
+
+    async def start(self, client: httpx.AsyncClient, name: str) -> None:
+        """Ask the helper to start a dashboard that does not run yet."""
+        now = time.time()
+        if now - self._started_at.get(name, 0.0) < APP_START_SECONDS:
+            return
+        self._started_at[name] = now
+        try:
+            await client.get(
+                f"{HELPER_URL}/{name}?phone=1", headers=LOCAL_SERVICES["helper"].headers
+            )
+        except httpx.HTTPError as exc:  # the waiting page keeps trying
+            logger.warning("helper did not start %s: %s", name, type(exc).__name__)
 
 
-async def start_app(client: httpx.AsyncClient, name: str) -> None:
-    """Ask the helper to start a dashboard that does not run yet."""
-    now = time.time()
-    if now - _app_started.get(name, 0.0) < APP_START_SECONDS:
-        return
-    _app_started[name] = now
-    try:
-        await client.get(
-            f"{HELPER_URL}/{name}?phone=1",
-            headers={"host": "127.0.0.1:8765", "origin": VITE_URL},
-        )
-    except httpx.HTTPError:
-        pass  # the waiting page keeps trying
+dashboards = Dashboards()
 
 
 def waiting_page(name: str) -> HTMLResponse:
@@ -331,38 +233,44 @@ def waiting_page(name: str) -> HTMLResponse:
     )
 
 
-def backend_for(path: str) -> tuple[str, str, dict[str, str]]:
-    """(backend base url, path at the backend, headers the backend must see)."""
-    if path == "/helper" or path.startswith("/helper/"):
-        return (
-            HELPER_URL,
-            path[len("/helper") :] or "/",
-            {"host": "127.0.0.1:8765", "origin": VITE_URL},
-        )
-    if path == "/wake" or path.startswith("/wake/"):
-        return (
-            WAKE_URL,
-            path[len("/wake") :] or "/",
-            {"host": "127.0.0.1:8766"},
-        )
-    if path.startswith("/voice/"):
-        return (
-            VOICE_URL,
-            path[len("/voice") :],
-            {"host": "127.0.0.1:8767", "origin": VITE_URL},
-        )
+# ----------------------------------------------------------------------- forwarding
+class Backend(NamedTuple):
+    """Where a request goes, and the headers that service must see."""
+
+    url: str
+    path: str
+    headers: dict[str, str]
+
+
+class LocalService(NamedTuple):
+    url: str
+    headers: dict[str, str]
+
+
+# First part of the path -> the service; that part is removed before forwarding.
+LOCAL_SERVICES = {
+    "helper": LocalService(HELPER_URL, {"host": "127.0.0.1:8765", "origin": VITE_URL}),
+    "wake": LocalService(WAKE_URL, {"host": "127.0.0.1:8766"}),
+    "voice": LocalService(VOICE_URL, {"host": "127.0.0.1:8767", "origin": VITE_URL}),
+}
+
+
+def backend_for(path: str) -> Backend:
+    first, slash, rest = path.removeprefix("/").partition("/")
+    service = LOCAL_SERVICES.get(first)
+    if service and (slash or first != "voice"):  # plain /voice belongs to the HUD
+        return Backend(service.url, "/" + rest, service.headers)
     if path.startswith("/v1") or path == "/health" or path.startswith("/api/"):
-        return SERVER_URL, path, {"host": "localhost:8000"}
-    app_name = app_of(path)
-    if app_name:
-        name, port = app_name
-        own = f"127.0.0.1:{port}"
-        return (
+        return Backend(SERVER_URL, path, {"host": "localhost:8000"})
+    dashboard = dashboards.find(path)
+    if dashboard:
+        own = f"127.0.0.1:{dashboard.port}"
+        return Backend(
             f"http://{own}",
-            path[len(name) + 1 :] or "/",
+            path[len(dashboard.name) + 1 :] or "/",
             {"host": own, "origin": f"http://{own}", "accept-encoding": "identity"},
         )
-    return VITE_URL, path, {"host": "localhost:5173"}
+    return Backend(VITE_URL, path, {"host": "localhost:5173"})
 
 
 def forwarded_headers(
@@ -378,77 +286,131 @@ def forwarded_headers(
     return hdrs
 
 
-async def proxy(request: Request) -> Response:
-    public = request.method in ("GET", "HEAD") and request.url.path in PUBLIC_PATHS
-    path = (
-        "/jarvis-icon-180.png"
-        if request.url.path.startswith("/apple-touch-icon")
-        else request.url.path
+def is_public(request: Request) -> bool:
+    return request.method in ("GET", "HEAD") and request.url.path in PUBLIC_PATHS
+
+
+def wants_page(request: Request) -> bool:
+    """True when a person opens a page (and not a script asking for data)."""
+    accept = request.headers.get("accept", "")
+    return request.method == "GET" and "text/html" in accept
+
+
+def own_page(conn: HTTPConnection) -> bool:
+    """True when the Origin header names this gateway."""
+    return urlsplit(conn.headers.get("origin", "")).netloc == conn.headers.get("host")
+
+
+def from_other_website(request: Request) -> bool:
+    """True when the browser says that a page of another website sent this request.
+
+    Scripts on the phone (widget, Shortcuts) send neither header and are let through.
+    """
+    site = request.headers.get("sec-fetch-site", "")
+    if site in ("same-origin", "none"):  # none: typed, bookmark or Home Screen
+        return False
+    return site == "cross-site" or (
+        "origin" in request.headers and not own_page(request)
     )
-    app_name = app_of(path)
-    wants_page = request.method == "GET" and "text/html" in request.headers.get(
-        "accept", ""
-    )
-    if not public and not authed(request):
-        if wants_page:
-            back = f"?next=/{app_name[0]}/" if app_name else ""
-            return RedirectResponse("/login" + back, status_code=303)
+
+
+def refused_elsewhere() -> Response:
+    return Response("refused: sent by another website", status_code=403)
+
+
+def only_opens_page(request: Request, path: str, dashboard: Dashboard | None) -> bool:
+    """True for opening a page of the HUD or a dashboard. The other addresses answer
+    data or do something: a link on another website must not switch the lights."""
+    if not wants_page(request):
+        return False
+    url = backend_for(path).url
+    if url == SERVER_URL or url in {service.url for service in LOCAL_SERVICES.values()}:
+        return False
+    return not (dashboard and "/api/" in path)
+
+
+def ask_for_login(request: Request, dashboard: Dashboard | None) -> Response:
+    if not wants_page(request):
         return Response("login required", status_code=401)
-    if app_name and path == f"/{app_name[0]}":
-        return RedirectResponse(path + "/", status_code=303)
-    base, backend_path, forced = backend_for(path)
-    url = base + backend_path + (("?" + request.url.query) if request.url.query else "")
-    body = None if request.method in ("GET", "HEAD") else request.stream()
+    back = f"?next=/{dashboard.name}/" if dashboard else ""
+    return RedirectResponse("/login" + back, status_code=303)
+
+
+async def forward(request: Request, path: str) -> httpx.Response:
+    """Send the request to its backend; the answer's body is still to be read."""
+    backend = backend_for(path)
+    query = "?" + request.url.query if request.url.query else ""
     client: httpx.AsyncClient = request.app.state.client
-    try:
-        req = client.build_request(
+    return await client.send(
+        client.build_request(
             request.method,
-            url,
-            headers=forwarded_headers(dict(request.headers), forced),
-            content=body,
-        )
-        r = await client.send(req, stream=True)
-    except httpx.HTTPError as e:
-        if app_name and wants_page:
-            await start_app(client, app_name[0])
-            return waiting_page(app_name[0])
-        return Response("backend not reachable: " + type(e).__name__, status_code=502)
-    out = {k: v for k, v in r.headers.items() if k.lower() not in HOP_BY_HOP_HEADERS}
-    out["x-content-type-options"] = "nosniff"
-    out["referrer-policy"] = "no-referrer"
-    if app_name and re.match(
-        r"text/(html|css|javascript)|application/javascript", out.get("content-type", "")
-    ):
-        text = await r.aread()
-        out.pop("content-length", None)
+            backend.url + backend.path + query,
+            headers=forwarded_headers(dict(request.headers), backend.headers),
+            content=None if request.method in ("GET", "HEAD") else request.stream(),
+        ),
+        stream=True,
+    )
+
+
+async def relay(reply: httpx.Response, dashboard: Dashboard | None) -> Response:
+    """The backend's answer for the browser. Text of a dashboard is rewritten, so that
+    its /api/... addresses stay under /<name>/."""
+    headers = {
+        k: v for k, v in reply.headers.items() if k.lower() not in HOP_BY_HOP_HEADERS
+    }
+    headers["x-content-type-options"] = "nosniff"
+    headers["referrer-policy"] = "no-referrer"
+    if dashboard and REWRITTEN_TYPES.match(headers.get("content-type", "")):
+        text = await reply.aread()
+        headers.pop("content-length", None)
         return Response(
-            APP_ROOT_PATHS.sub(rb"\1/" + app_name[0].encode() + b"/", text),
-            status_code=r.status_code,
-            headers=out,
+            APP_ROOT_PATHS.sub(rb"\1/" + dashboard.name.encode() + b"/", text),
+            status_code=reply.status_code,
+            headers=headers,
         )
     return StreamingResponse(
-        r.aiter_raw(),
-        status_code=r.status_code,
-        headers=out,
-        background=BackgroundTask(r.aclose),
+        reply.aiter_raw(),
+        status_code=reply.status_code,
+        headers=headers,
+        background=BackgroundTask(reply.aclose),
     )
 
 
-def same_origin(conn: HTTPConnection) -> bool:
-    """A browser may send the cookie with another site's WebSocket: only our own page may open one."""
-    return urlsplit(conn.headers.get("origin", "")).netloc == conn.headers.get("host")
+async def proxy(request: Request) -> Response:
+    path = request.url.path
+    if path.startswith("/apple-touch-icon"):
+        path = "/jarvis-icon-180.png"
+    dashboard = dashboards.find(path)
+    if not is_public(request):
+        if not authed(request):
+            return ask_for_login(request, dashboard)
+        opens_page = only_opens_page(request, path, dashboard)
+        if from_other_website(request) and not opens_page:
+            return refused_elsewhere()
+    if dashboard and path == f"/{dashboard.name}":
+        return RedirectResponse(path + "/", status_code=303)
+    try:
+        reply = await forward(request, path)
+    except httpx.HTTPError as e:
+        if dashboard and wants_page(request):
+            await dashboards.start(request.app.state.client, dashboard.name)
+            return waiting_page(dashboard.name)
+        return Response("backend not reachable: " + type(e).__name__, status_code=502)
+    return await relay(reply, dashboard)
 
 
 async def voice_socket(ws: WebSocket) -> None:
     """Relay between the phone page and the live voice engine."""
-    if not authed(ws) or not same_origin(ws):
+    # A browser may send the cookie with another site's WebSocket.
+    if not authed(ws) or not own_page(ws):
         await ws.close(1008)
         return
     try:
         engine = await websockets.connect(
             VOICE_WS, origin=VITE_URL, open_timeout=15, proxy=None
         )
-    except (OSError, TimeoutError, websockets.WebSocketException):
+    except (OSError, TimeoutError, websockets.WebSocketException) as exc:
+        logger.debug("voice engine not reachable: %s", exc)
         await ws.close(1013)  # engine off or still loading: the page tries again
         return
 
@@ -470,13 +432,12 @@ async def voice_socket(ws: WebSocket) -> None:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await engine.close()
-        try:
+        # Closing raises when the phone is already gone.
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):
             await ws.close()
-        except (RuntimeError, WebSocketDisconnect):  # the phone is already gone
-            pass
 
 
-@asynccontextmanager
+@contextlib.asynccontextmanager
 async def lifespan(app: Starlette) -> AsyncIterator[None]:
     """One shared HTTP client for all forwarded requests, closed on shutdown."""
     app.state.client = httpx.AsyncClient(
@@ -490,7 +451,8 @@ async def lifespan(app: Starlette) -> AsyncIterator[None]:
 app = Starlette(
     routes=[
         Route("/login", login, methods=["GET", "POST"]),
-        Route("/logout", logout, methods=["POST"]),  # POST: a link or image cannot log you out
+        # POST: a link or image cannot log you out
+        Route("/logout", logout, methods=["POST"]),
         WebSocketRoute("/voice/phone", voice_socket),
         Route(
             "/{path:path}",
@@ -517,14 +479,15 @@ def main() -> int:
         {}
         if args.no_tls
         else {
-            "ssl_certfile": str(GATEWAY_DIR / "cert.pem"),
-            "ssl_keyfile": str(GATEWAY_DIR / "key.pem"),
+            "ssl_certfile": str(gateway_dir() / "cert.pem"),
+            "ssl_keyfile": str(gateway_dir() / "key.pem"),
         }
     )
     missing = [p for p in tls.values() if not Path(p).is_file()]
-    if missing:  # was an endless restart loop in the Services tab
+    if missing:  # uvicorn would fail and be restarted again and again
         print(
-            "Certificate missing: " + ", ".join(missing)
+            "Certificate missing: "
+            + ", ".join(missing)
             + ". Run tools\\setup-remote-access.ps1 once.",
             file=sys.stderr,
         )

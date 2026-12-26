@@ -1,211 +1,706 @@
 /* hud-brain.js - Jarvis vortex brain (plain WebGL + one 2D ink canvas, no libraries).
-   const b = JarvisBrain(canvas, {detail: 1, fps: 30});
-   b.setState('idle'|'listening'|'thinking'|'speaking');  b.setLevel(0..1);  b.intro(seconds);  b.destroy();
+   const b = JarvisBrain(canvas, {detail: 1, fps: 30});   // null = no WebGL; detail: 1 high, 0.75 medium, 0.5 low
+   b.setState('idle'|'listening'|'thinking'|'speaking');  b.setLevel(0..1);  b.setFps(30);  b.destroy();
+   fps: up to 15 is kept (a PC without a graphics card); with more the brain follows the screen, whatever the HUD draws.
+   b.intro(seconds);                                      // 4 to 7 seconds, other values are moved into that range
    Canvas is black + opaque: put it over the HUD with CSS mix-blend-mode: screen (black = see-through).
 
    How it works (the way the old Geiss visualiser did it): every step the last picture is warped (spin + pull)
    and faded, then fresh "ink" is drawn on top: the voice wave, a beating two-lobed core, nerve fibres, dust.
    The pull goes inward (black-hole tunnel) and turns outward while speaking. The engine runs 120 steps per
    second whatever the screen rate is. intro() builds the brain out of single pixels sucked in from the window. */
+
+/* ---------- model: the numbers behind the picture, no canvas ---------- */
+/**
+ * @typedef {object} RunningBrain
+ * @property {HTMLCanvasElement} canvas  @property {number} ms  drawing time of the last frame
+ * @property {(fps: number) => void} setFps  @property {(state: VoiceState) => void} setState
+ * @property {(level: number) => void} setLevel  loudness 0..1  @property {(seconds: number) => void} intro  plays the build-up
+ * @property {() => void} destroy
+ */
+/**
+ * @typedef {object} BrainMotion  what the picture follows; most values glide to their target
+ * @property {VoiceState} state  @property {number} level  0..1, set from outside  @property {number} time  seconds
+ * @property {number} loudness  the level, eased  @property {number} thinking  @property {number} speaking  0..1, share of the state
+ * @property {number} beatPhase  @property {number} beat  heartbeat  @property {number} waveAngle
+ * @property {number} activity  moves the bright stretches along the fibres  @property {number} turn  slow rotation of the fibres
+ * @property {number} dust  @property {number[]} color  @property {number[]} accent  red, green, blue
+ *
+ * @typedef {{angle: number, phase: number, curlPhase: number, speed: number, length: number}} Fibre
+ * @typedef {{part: number, startX: number, startY: number, target: () => number[], delay: number, duration: number, curve: number}} IntroPixel
+ */
+const JarvisBrainModel = (() => {
+  'use strict';
+  const TAU = Math.PI * 2;
+  const STEPS_PER_SECOND = 120;
+  const INTRO_LENGTH = 6.6;       // seconds of the intro at normal speed
+  const PARTS = { CORE: 0, WAVE: 1, FIBRE: 2, BODY: 3 };   // what an intro pixel becomes part of
+  // HUD FDC palette
+  const BLUE = [60, 190, 235];
+  const ORANGE = [235, 160, 95];
+  const STATES = {
+    idle: { color: BLUE, accent: ORANGE, spin: 0.6, dust: 0.12 },
+    listening: { color: [110, 215, 190], accent: ORANGE, spin: 0.9, dust: 1 },
+    thinking: { color: ORANGE, accent: BLUE, spin: 1.7, dust: 1 },
+    speaking: { color: [110, 200, 235], accent: ORANGE, spin: 1, dust: 1 },
+  };
+
+  /** @param {number} from  @param {number} to  @param {number} value */
+  function smoothstep(from, to, value) {
+    const x = Math.max(0, Math.min(1, (value - from) / (to - from)));
+    return x * x * (3 - 2 * x);
+  }
+
+  /** @param {number} detail */
+  function quality(detail) {
+    // size: edge of the square picture in pixels; particles: share of the intro pixels
+    if (detail >= 1) return { size: 768, particles: 1 };
+    return detail >= 0.75 ? { size: 640, particles: 0.75 } : { size: 512, particles: 0.5 };
+  }
+
+  /** @param {number} seconds */
+  const introSeconds = (seconds) => Math.max(4, Math.min(7, seconds || INTRO_LENGTH));
+
+  /** @param {number} width  @param {number} height  @param {number} share */
+  const particleCount = (width, height, share) =>
+    Math.round(Math.max(1500, Math.min(9000, width * height / 900)) * share);
+
+  // up to 15 frames per second is the low cap of machines without a graphics card; the others follow the screen
+  /** @param {number} fps */
+  const frameLimit = (fps) => (fps > 15 ? 120 : fps || 30);
+
+  /** @param {VoiceState} state  @param {number} level  @param {number} time */
+  function targetLoudness(state, level, time) {
+    // idle breathes, thinking pulses, listening = microphone, speaking = Jarvis' voice
+    if (state === 'idle') return Math.max(level, 0.08 + 0.04 * Math.sin(time * 0.8));
+    if (state === 'thinking') {
+      return Math.max(level, 0.26 + 0.2 * Math.sin(time * 2.2) + 0.4 * Math.pow(Math.abs(Math.sin(time * 0.9)), 8));
+    }
+    return 0.1 + 0.9 * level;
+  }
+
+  // two strokes per beat; phase 0..1
+  /** @param {number} phase */
+  const heartbeat = (phase) => Math.exp(-phase * 9) + 0.6 * Math.exp(-Math.pow(phase - 0.28, 2) * 90);
+
+  /** @returns {BrainMotion} */
+  function createMotion() {
+    return {
+      state: 'idle',
+      level: 0,          // 0..1, set from outside
+      time: 0,
+      loudness: 0.1,     // the level, eased
+      thinking: 0,       // 0..1, eased share of the state
+      speaking: 0,
+      beatPhase: 0,
+      beat: 0,
+      waveAngle: 0,
+      activity: 0,       // moves the bright stretches along the fibres
+      turn: 0,           // slow rotation of the fibres
+      dust: 1,
+      color: STATES.idle.color.slice(),
+      accent: STATES.idle.accent.slice(),
+    };
+  }
+
+  /** @param {Record<string | number, any>} motion  @param {string | number} key  @param {number} target
+   *  @param {number} speed */
+  function ease(motion, key, target, speed) {
+    motion[key] += (target - motion[key]) * speed;
+  }
+
+  /** @param {BrainMotion} motion */
+  function stepMotion(motion) {
+    // one 1/120 s step
+    const look = STATES[motion.state];
+    motion.time += 1 / STEPS_PER_SECOND;
+    ease(motion, 'loudness', targetLoudness(motion.state, motion.level, motion.time), 0.18);
+    ease(motion, 'thinking', motion.state === 'thinking' ? 1 : 0, 0.02);
+    ease(motion, 'speaking', motion.state === 'speaking' ? 1 : 0, 0.03);
+    ease(motion, 'dust', look.dust, 0.02);
+    motion.beatPhase = (motion.beatPhase + (1 + 0.8 * motion.thinking) / STEPS_PER_SECOND) % 1;
+    motion.beat = heartbeat(motion.beatPhase);
+    motion.waveAngle += motion.thinking * 0.009;
+    if (motion.thinking < 0.05) motion.waveAngle = (motion.waveAngle % Math.PI) * 0.985;   // settles flat afterwards
+    motion.activity += (0.25 + 1.6 * motion.loudness + 1.2 * motion.thinking) / STEPS_PER_SECOND;
+    motion.turn += 0.0012 * look.spin;
+    for (let i = 0; i < 3; i++) {
+      ease(motion.color, i, look.color[i], 0.03);
+      ease(motion.accent, i, look.accent[i], 0.03);
+    }
+  }
+
+  return {
+    TAU, STEPS_PER_SECOND, INTRO_LENGTH, PARTS, STATES, smoothstep, quality, introSeconds, particleCount, frameLimit,
+    targetLoudness, heartbeat, createMotion, stepMotion,
+  };
+})();
+
 (function () {
-'use strict';
-const COLS = {idle:[60,190,235], listening:[110,215,190], thinking:[235,160,95], speaking:[110,200,235]};   // HUD FDC palette
-const ACCS = {idle:[235,160,95], listening:[235,160,95], thinking:[60,190,235], speaking:[235,160,95]};     // second ink colour
-const SPD  = {idle:.6, listening:.9, thinking:1.7, speaking:1};                                             // spin speed
-const HZ = 120, TAU = Math.PI*2, WH = [255,255,255];
-const rgba = (c, a) => 'rgba('+(c[0]|0)+','+(c[1]|0)+','+(c[2]|0)+','+a+')';
-const ss = (a, b, x) => { x = Math.max(0, Math.min(1, (x-a)/(b-a))); return x*x*(3-2*x); };
+  'use strict';
+  const model = JarvisBrainModel;
+  /** @typedef {ReturnType<typeof createAnatomy>} Anatomy  @typedef {ReturnType<typeof createIntro>} Intro */
+  const { TAU, STEPS_PER_SECOND, INTRO_LENGTH, PARTS, STATES, smoothstep } = model;
+  const WHITE = [255, 255, 255];
+  const FIBRE_COUNT = 14;
+  const FIBRE_POINTS = 24;
+  const MAX_STEPS_PER_FRAME = 6;
+  /** @param {number[]} color  @param {number} alpha */
+  const rgba = (color, alpha) =>
+    'rgba(' + Math.floor(color[0]) + ',' + Math.floor(color[1]) + ',' + Math.floor(color[2]) + ',' + alpha + ')';
 
-const VS = 'attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
-const FB = S => 'precision highp float;varying vec2 v;uniform sampler2D prev,ink;uniform float t,lvl,spd,th,pull,dir;uniform vec3 dec;'+
- 'mat2 rot(float x){float s=sin(x),k=cos(x);return mat2(k,-s,s,k);}'+
- 'void main(){vec2 c=v-.5;float r=length(c);'+
- 'float n1=sin(c.x*7.+t*.5)+sin(c.y*9.-t*.4)+sin((c.x+c.y)*5.+t*.3);'+                 // uneven current instead of clean rings
- 'float n2=sin(c.x*11.-t*.6)+sin(c.y*6.+t*.35);'+
- 'float fd=1.-.02*smoothstep(.2,.49,r)-.05*max(dir,0.)*smoothstep(.07,0.,r);'+         // rim fades, core swallows light while pulling in
- 'c=rot((.015*spd+th*(.012+.012*sin(t*2.6))+.004*spd/(r*6.+.25))*(1.+.3*n1))*c;'+      // spin, faster near the centre, surging while thinking
- 'c*=1.+dir*(pull*(1.+.25*n2)+.003*lvl)+th*.003*sin(t*3.1+n1);'+                       // dir 1 = pull inward, -1 = push outward (speaking)
- 'c+=.0014*vec2(sin(c.y*11.+t*.7)+sin(c.y*23.-t),cos(c.x*13.-t*.6)+cos(c.x*19.+t*.8));'+
- 'vec2 w=c+.5;vec2 e=vec2(1./'+S+'.,0.);'+
- 'vec3 p=texture2D(prev,w).rgb*.8+(texture2D(prev,w+e.xy).rgb+texture2D(prev,w-e.xy).rgb+texture2D(prev,w+e.yx).rgb+texture2D(prev,w-e.yx).rgb)*.05;'+
- 'p*=step(0.,w.x)*step(w.x,1.)*step(0.,w.y)*step(w.y,1.);'+
- 'gl_FragColor=vec4(max(p*dec*fd-.0022,0.)+texture2D(ink,v).rgb,1.);}';
-const SHOW = 'precision highp float;varying vec2 v;uniform sampler2D buf;uniform vec3 col;uniform float lvl,th,ii;'+
- 'void main(){float r=length(v-.5);vec3 k=pow(texture2D(buf,v).rgb,vec3(.85));'+
- 'k*=1.+(.4+.6*lvl)*smoothstep(.2,0.,r);'+                                             // hotter centre
- 'k+=mix(col,vec3(1.),.5)*(.06+.16*lvl+.06*th)*exp(-r*r*900.)*ii;'+
- 'k*=mix(1.,smoothstep(.5,.2,r),.4)*smoothstep(.5,.44,r);'+                            // soft outer edge, black at the canvas border
- 'gl_FragColor=vec4(k,1.);}';
+  const VERTEX_SHADER = `
+attribute vec2 p; varying vec2 v;
+void main() { v = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }`;
 
-window.JarvisBrain = function (cv, opt) {
-  opt = opt || {};
-  const detail = opt.detail == null ? 1 : opt.detail, S = detail >= 1 ? 768 : 512, Z = S/768;
-  cv.width = cv.height = S;
-  const gl = cv.getContext('webgl', {alpha:false, antialias:false});
-  if (!gl) return null;
-  let fb, show, U = {}, US = {};
-  try {
-    const prog = fs => { const p = gl.createProgram();
-      [[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,fs]].forEach(([ty,src]) => { const s = gl.createShader(ty); gl.shaderSource(s,src); gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); gl.attachShader(p, s); });
-      gl.bindAttribLocation(p,0,'p'); gl.linkProgram(p); return p; };
-    fb = prog(FB(S)); show = prog(SHOW);
-  } catch (e) { return null; }
-  ['prev','ink','t','lvl','spd','th','pull','dir','dec'].forEach(n => U[n] = gl.getUniformLocation(fb,n));
-  ['buf','col','lvl','th','ii'].forEach(n => US[n] = gl.getUniformLocation(show,n));
-  const tex = () => { const x = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,x);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,S,S,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE); return x; };
-  const ic = document.createElement('canvas'); ic.width = ic.height = S; const g = ic.getContext('2d');
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
-  const T = [tex(),tex()], F = [], inkT = tex(); let cur = 0;
-  const clearAll = () => { for (let j = 0; j < 2; j++) { gl.bindFramebuffer(gl.FRAMEBUFFER,F[j]); gl.clear(gl.COLOR_BUFFER_BIT); } };
-  for (let j = 0; j < 2; j++) { const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,f);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,T[j],0); F.push(f); }
-  gl.clearColor(0,0,0,1); clearAll();
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true); gl.viewport(0,0,S,S);
+  // the last picture, warped and faded, plus the fresh ink
+  /** @param {number} size */
+  const feedbackShader = (size) => `
+precision highp float;
+varying vec2 v;
+uniform sampler2D prev, ink;
+uniform float t, lvl, spd, th, pull, dir;
+uniform vec3 dec;
+mat2 rot(float x) { float s = sin(x), k = cos(x); return mat2(k, -s, s, k); }
+void main() {
+  vec2 c = v - .5;
+  float r = length(c);
+  // uneven current instead of clean rings
+  float n1 = sin(c.x * 7. + t * .5) + sin(c.y * 9. - t * .4) + sin((c.x + c.y) * 5. + t * .3);
+  float n2 = sin(c.x * 11. - t * .6) + sin(c.y * 6. + t * .35);
+  // rim fades, core swallows light while pulling in
+  float fd = 1. - .02 * smoothstep(.2, .49, r) - .05 * max(dir, 0.) * smoothstep(.07, 0., r);
+  // spin, faster near the centre, surging while thinking
+  c = rot((.015 * spd + th * (.012 + .012 * sin(t * 2.6)) + .004 * spd / (r * 6. + .25)) * (1. + .3 * n1)) * c;
+  // dir 1 = pull inward, -1 = push outward (speaking)
+  c *= 1. + dir * (pull * (1. + .25 * n2) + .003 * lvl) + th * .003 * sin(t * 3.1 + n1);
+  c += .0014 * vec2(sin(c.y * 11. + t * .7) + sin(c.y * 23. - t), cos(c.x * 13. - t * .6) + cos(c.x * 19. + t * .8));
+  vec2 w = c + .5;
+  vec2 e = vec2(1. / ${size}., 0.);
+  vec3 near = texture2D(prev, w + e.xy).rgb + texture2D(prev, w - e.xy).rgb
+    + texture2D(prev, w + e.yx).rgb + texture2D(prev, w - e.yx).rgb;
+  vec3 p = texture2D(prev, w).rgb * .8 + near * .05;
+  p *= step(0., w.x) * step(w.x, 1.) * step(0., w.y) * step(w.y, 1.);
+  gl_FragColor = vec4(max(p * dec * fd - .0022, 0.) + texture2D(ink, v).rgb, 1.);
+}`;
 
-  // ---------- state ----------
-  let state = 'idle', level = 0, fps = opt.fps > 15 ? 120 : (opt.fps || 30);
-  let t = 0, lvl = .1, th = 0, spk = 0, hb = 0, hbp = 0, ang = 0, act = 0, rotF = 0, dustK = 1;
-  const cc = COLS.idle.slice(), ca = ACCS.idle.slice();                                 // current colours, eased on state change
-  // intro: ti = seconds since the build started (in "full length" time, K stretches it); I1 core+lobes, I3 wave, I4 fibres
-  let ti = 99, K = 1, I1 = 1, I3 = 1, I4 = 1, IG = 0, PT = null, PTN = [1,1,1,1], arr = [0,0,0,0], ov = null, og = null;
-  const inbox = [];
-  // nerve fibres growing out of the core
-  const FI = []; for (let i = 0; i < 14; i++) FI.push({a0:i*TAU/14+(Math.random()-.5)*.3, ph:Math.random()*TAU, ph2:Math.random()*TAU, sp:.3+Math.random()*.4, L:.13+Math.random()*.1});
-  const W = (x, k) => Math.sin(x*7+t*3+k)*.5+Math.sin(x*17-t*5+k*2.3)*.3+Math.sin(x*41+t*9+k*4.1)*.2+(Math.random()-.5)*.1;
-  const bend = x => S*(.045*Math.sin(x*3.1+t*.35)+.028*Math.sin(x*6.3-t*.5))*Math.sin(x*Math.PI);   // the wave bends like a nerve
-  const fibre = (c, f) => { const a = c.a0+rotF+f*(.5*Math.sin(c.ph+t*.22)+.25*Math.sin(f*4+c.ph2-t*.35)), rr = S*(.02+c.L*(1+.5*lvl+.3*th)*f);
-    return [S/2+Math.cos(a)*rr, S/2+Math.sin(a)*rr]; };
-  const speck = (x, y, z, style) => { g.fillStyle = style; g.fillRect(x-z/2, y-z/2, z, z); };
+  const DISPLAY_SHADER = `
+precision highp float;
+varying vec2 v;
+uniform sampler2D buf;
+uniform vec3 col;
+uniform float lvl, th, ii;
+void main() {
+  float r = length(v - .5);
+  vec3 k = pow(texture2D(buf, v).rgb, vec3(.85));
+  k *= 1. + (.4 + .6 * lvl) * smoothstep(.2, 0., r);   // hotter centre
+  k += mix(col, vec3(1.), .5) * (.06 + .16 * lvl + .06 * th) * exp(-r * r * 900.) * ii;
+  k *= mix(1., smoothstep(.5, .2, r), .4) * smoothstep(.5, .44, r);   // soft outer edge, black at the canvas border
+  gl_FragColor = vec4(k, 1.);
+}`;
 
-  // ---------- one 1/120 s step of the simulation (no drawing) ----------
-  function sim() {
-    t += 1/HZ;
-    let tg;
-    if (state === 'idle') tg = Math.max(level, .08+.04*Math.sin(t*.8));
-    else if (state === 'thinking') tg = Math.max(level, .26+.2*Math.sin(t*2.2)+.4*Math.pow(Math.abs(Math.sin(t*.9)),8));
-    else tg = .1+.9*level;                                                              // listening = microphone, speaking = Jarvis audio
-    lvl += (tg-lvl)*.18;
-    th += ((state === 'thinking' ? 1 : 0)-th)*.02;
-    spk += ((state === 'speaking' ? 1 : 0)-spk)*.03;
-    dustK += ((state === 'idle' ? .12 : 1)-dustK)*.02;
-    hbp = (hbp+(1+.8*th)/HZ)%1; hb = Math.exp(-hbp*9)+.6*Math.exp(-Math.pow(hbp-.28,2)*90);   // heartbeat, faster while thinking
-    ang += th*.009; if (th < .05) ang = (ang%Math.PI)*.985;                             // wave turns while thinking, settles flat after
-    act += (.25+1.6*lvl+1.2*th)/HZ; rotF += .0012*SPD[state];
-    for (let i = 0; i < 3; i++) { cc[i] += (COLS[state][i]-cc[i])*.03; ca[i] += (ACCS[state][i]-ca[i])*.03; }
-    if (PT) { ti += 1/HZ/K; IG = (1-ss(2.2,4.8,ti))*ss(0,.6,ti);                        // each part only shines as much as its pixels have arrived
-      I1 += (arr[0]/PTN[0]-I1)*.04; I3 += (arr[1]/PTN[1]-I3)*.04; I4 += (arr[2]/PTN[2]-I4)*.04; }
+  /* ---------- WebGL: two buffers that are drawn into each other, and the picture on the canvas ---------- */
+  const { linkProgram, createTexture } = JarvisGl;
+  /** @param {WebGLRenderingContext} gl  @param {number} size */
+  const squareTexture = (gl, size) =>
+    createTexture(gl, { width: size, height: size, format: gl.RGBA, wrap: gl.CLAMP_TO_EDGE });
+
+  /** @param {WebGLRenderingContext} gl  @param {number} size */
+  function createVortex(gl, size) {
+    // throws when the graphics driver rejects a shader
+    const feedback = linkProgram(gl, VERTEX_SHADER, feedbackShader(size),
+      ['prev', 'ink', 't', 'lvl', 'spd', 'th', 'pull', 'dir', 'dec']);
+    const display = linkProgram(gl, VERTEX_SHADER, DISPLAY_SHADER, ['buf', 'col', 'lvl', 'th', 'ii']);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    const buffers = [0, 1].map(() => {
+      const texture = squareTexture(gl, size);
+      const framebuffer = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      return { texture, framebuffer };
+    });
+    const inkTexture = squareTexture(gl, size);
+    let current = 0;   // the buffer with the latest picture
+
+    function clear() {
+      buffers.forEach(({ framebuffer }) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      });
+    }
+
+    /** @param {number} steps  @param {HTMLCanvasElement} inkCanvas  @param {BrainMotion} motion  @param {number} introPull */
+    function runFeedback(steps, inkCanvas, motion, introPull) {
+      const { uniforms } = feedback;
+      const brightest = Math.max(...motion.color);
+      const decay = motion.color.map((part) => 0.986 - (1 - part / brightest) * 0.0225);   // trails age into the colour
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, inkTexture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, inkCanvas);
+      gl.useProgram(feedback.program);
+      gl.uniform1i(uniforms.prev, 0);
+      gl.uniform1i(uniforms.ink, 1);
+      gl.uniform1f(uniforms.t, motion.time);
+      gl.uniform1f(uniforms.lvl, motion.loudness);
+      gl.uniform1f(uniforms.spd, STATES[motion.state].spin);
+      gl.uniform1f(uniforms.th, motion.thinking);
+      gl.uniform1f(uniforms.pull, 0.0062 * (1 + 0.6 * introPull));
+      gl.uniform1f(uniforms.dir, 1 - 2 * motion.speaking);
+      gl.uniform3fv(uniforms.dec, decay);
+      gl.activeTexture(gl.TEXTURE0);
+      for (let i = 0; i < steps; i++) {
+        gl.bindTexture(gl.TEXTURE_2D, buffers[current].texture);
+        current = 1 - current;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, buffers[current].framebuffer);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+    }
+
+    /** @param {BrainMotion} motion  @param {number} coreStrength */
+    function show(motion, coreStrength) {
+      const { uniforms } = display;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, buffers[current].texture);
+      gl.useProgram(display.program);
+      gl.uniform1i(uniforms.buf, 0);
+      gl.uniform3fv(uniforms.col, motion.color.map((part) => part / 255));
+      gl.uniform1f(uniforms.lvl, motion.loudness);
+      gl.uniform1f(uniforms.th, motion.thinking);
+      gl.uniform1f(uniforms.ii, coreStrength);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    gl.clearColor(0, 0, 0, 1);
+    clear();
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.viewport(0, 0, size, size);
+    return { clear, runFeedback, show };
   }
 
-  // ---------- fresh ink for this frame ----------
-  function drawInk() {
-    let i, j, k, x, e, boost, amp, c, f, P, pf, gr, rr, al, R;
-    g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0,0,S,S);
-    g.globalCompositeOperation = 'lighter'; g.lineJoin = 'round';
-    // voice wave through the core
-    g.save(); g.translate(S/2,S/2); g.rotate(ang);
-    for (k = 0; k < 3; k++) { g.beginPath();
-      for (i = 0; i <= 120; i++) { x = i/120; e = Math.pow(Math.sin(x*Math.PI),1.5); boost = 1+1.1*Math.exp(-Math.pow((x-.5)/.11,2));
-        amp = S*(.012+.1*lvl)*e*boost*(k === 2 ? 1.5 : 1);
-        if (i) g.lineTo(S*.72*(x-.5), bend(x)+W(x,k*3)*amp*I3); else g.moveTo(S*.72*(x-.5), bend(x)+W(x,k*3)*amp*I3); }
-      c = k === 0 ? WH : (k === 1 ? ca : cc); al = (k === 0 ? .5 : .3)*I3;
-      gr = g.createLinearGradient(-S*.36,0,S*.36,0);
-      gr.addColorStop(0,rgba(c,0)); gr.addColorStop(.3,rgba(c,al*.6)); gr.addColorStop(.5,rgba(c,al)); gr.addColorStop(.7,rgba(c,al*.6)); gr.addColorStop(1,rgba(c,0));
-      g.strokeStyle = gr; g.lineWidth = (k === 0 ? 1.3 : 1)*Z; g.stroke(); }
-    g.restore();
-    // hot core
-    R = S*(.035+.07*lvl+.02*th); al = (.007+.028*lvl+.01*th+.014*hb)*I1;
-    gr = g.createRadialGradient(S/2,S/2,0,S/2,S/2,R);
-    gr.addColorStop(0,'rgba(255,255,255,'+al+')'); gr.addColorStop(.35,rgba(cc,al*.6)); gr.addColorStop(1,'rgba(0,0,0,0)');
-    g.fillStyle = gr; g.fillRect(S/2-R,S/2-R,R*2,R*2);
-    // intro pixels that just arrived become part of the brain
-    for (i = 0; i < inbox.length; i += 2) speck(inbox[i], inbox[i+1], 1.4*Z, 'rgba(255,255,255,.95)'); inbox.length = 0;
-    // dust that falls in (far less while idle)
-    const nd = Math.floor(5*dustK*ss(5.4,6.6,ti)+Math.random());
-    for (i = 0; i < nd; i++) { const da = Math.random()*TAU, dr = S*(.14+Math.random()*.34); speck(S/2+Math.cos(da)*dr, S/2+Math.sin(da)*dr, 2*Z, i%3 ? rgba(cc,.7) : 'rgba(255,255,255,.7)'); }
-    // two soft lobes that beat
-    for (k = -1; k <= 1; k += 2) { x = S/2+k*S*(.045+.01*hb); const y = S/2+S*.008*Math.sin(t*.5+k); rr = S*(.085+.02*hb+.03*lvl);
-      gr = g.createRadialGradient(x,y,0,x,y,rr); gr.addColorStop(0,rgba(cc,(.012+.012*hb)*I1)); gr.addColorStop(1,rgba(cc,0)); g.fillStyle = gr; g.fillRect(x-rr,y-rr,rr*2,rr*2); }
-    // fibres: smooth curves with a short bright stretch travelling along each one (inward, or outward while speaking)
-    g.lineWidth = 1.2*Z;
-    for (i = 0; i < FI.length; i++) { c = FI[i]; pf = (act*c.sp+c.ph)%1.6; if (spk < .5) pf = 1.25-pf;
-      P = []; for (j = 0; j <= 24; j++) { f = fibre(c, j/24); P.push(f[0], f[1]); }
-      g.beginPath(); g.moveTo(P[0],P[1]); for (j = 1; j <= 24; j++) g.lineTo(P[j*2],P[j*2+1]); g.strokeStyle = rgba(i%4 ? cc : ca, .035*I4); g.stroke();
-      k = Math.round(pf*24);
-      if (I4 > .9 && k >= 1 && k <= 22) { g.beginPath(); g.moveTo(P[k*2-2],P[k*2-1]); g.lineTo(P[k*2],P[k*2+1]); g.lineTo(P[k*2+2],P[k*2+3]); g.lineTo(P[k*2+4],P[k*2+5]);
-        g.strokeStyle = 'rgba(255,255,255,'+(.05+.12*lvl+.08*th)+')'; g.stroke(); } }
+  /* ---------- shapes of the brain in picture coordinates, shared by the ink and the intro pixels ---------- */
+  /** @param {number} size  @param {BrainMotion} motion */
+  function createAnatomy(size, motion) {
+    const middle = size / 2;
+    const fibres = [];
+    for (let i = 0; i < FIBRE_COUNT; i++) {
+      fibres.push({
+        angle: i * TAU / FIBRE_COUNT + (Math.random() - 0.5) * 0.3,
+        phase: Math.random() * TAU,
+        curlPhase: Math.random() * TAU,
+        speed: 0.3 + Math.random() * 0.4,
+        length: 0.13 + Math.random() * 0.1,
+      });
+    }
+
+    /** @param {number} x */
+    function waveBend(x) {
+      // the voice wave bends like a nerve; x 0..1 from its left to its right end
+      const { time } = motion;
+      const bend = 0.045 * Math.sin(x * 3.1 + time * 0.35) + 0.028 * Math.sin(x * 6.3 - time * 0.5);
+      return size * bend * Math.sin(x * Math.PI);
+    }
+
+    /** @param {number} x  @param {number} shift */
+    function waveRipple(x, shift) {
+      const { time } = motion;
+      return Math.sin(x * 7 + time * 3 + shift) * 0.5 + Math.sin(x * 17 - time * 5 + shift * 2.3) * 0.3 +
+        Math.sin(x * 41 + time * 9 + shift * 4.1) * 0.2 + (Math.random() - 0.5) * 0.1;
+    }
+
+    /** @param {number} x */
+    const waveX = (x) => size * 0.72 * (x - 0.5);
+
+    /** @param {number} x */
+    function wavePoint(x) {
+      const cos = Math.cos(motion.waveAngle);
+      const sin = Math.sin(motion.waveAngle);
+      const px = waveX(x);
+      const py = waveBend(x);
+      return [middle + px * cos - py * sin, middle + px * sin + py * cos];
+    }
+
+    /** @param {Fibre} fibre  @param {number} along */
+    function fibrePoint(fibre, along) {
+      // along 0..1 from the core to the tip
+      const sway = 0.5 * Math.sin(fibre.phase + motion.time * 0.22) +
+        0.25 * Math.sin(along * 4 + fibre.curlPhase - motion.time * 0.35);
+      const angle = fibre.angle + motion.turn + along * sway;
+      const reach = 1 + 0.5 * motion.loudness + 0.3 * motion.thinking;
+      const distance = size * (0.02 + fibre.length * reach * along);
+      return [middle + Math.cos(angle) * distance, middle + Math.sin(angle) * distance];
+    }
+
+    return { size, middle, fibres, waveX, waveBend, waveRipple, wavePoint, fibrePoint };
   }
 
-  // ---------- intro: faint 1 px pixels all over the window, sucked in at random, each landing on its own spot ----------
-  // group 0 core+lobes, 1 voice wave, 2 nerve fibres, 3 soft body
-  function target(p) {
-    if (p.g === 1) { const x = p.p1, px = S*.72*(x-.5), bd = bend(x); return [S/2+px*Math.cos(ang)-bd*Math.sin(ang), S/2+px*Math.sin(ang)+bd*Math.cos(ang)]; }
-    if (p.g === 2) return fibre(FI[p.p1], p.p2);
-    return [S/2+p.p1*S, S/2+p.p2*S];
-  }
-  function endIntro() { if (ov) ov.remove(); ov = og = PT = null; ti = 99; I1 = I3 = I4 = 1; IG = 0; }
-  function intro(sec) {
-    endIntro();
-    K = Math.max(4, Math.min(7, sec || 6.6))/6.6; ti = 0; I1 = I3 = I4 = 0; arr = [0,0,0,0]; inbox.length = 0; clearAll();
-    ov = document.createElement('canvas'); ov.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:102';
-    ov.width = window.innerWidth; ov.height = window.innerHeight; document.body.appendChild(ov); og = ov.getContext('2d');
-    const N = Math.round(Math.max(1500, Math.min(9000, ov.width*ov.height/900))*(detail >= 1 ? 1 : .5));
-    PT = []; PTN = [0,0,0,0];
-    const r3 = () => Math.random()+Math.random()+Math.random()-1.5;
-    for (let i = 0; i < N; i++) { const q = Math.random(), gp = q < .24 ? 0 : q < .56 ? 1 : q < .88 ? 2 : 3, r = .03+.15*Math.sqrt(Math.random()), a = Math.random()*TAU; PTN[gp]++;
-      PT.push({sx:Math.random()*ov.width, sy:Math.random()*ov.height, g:gp,
-        p1: gp === 0 ? r3()*.07 : gp === 1 ? .5+(Math.random()+Math.random()-1)*.5 : gp === 2 ? Math.floor(Math.random()*FI.length) : Math.cos(a)*r,
-        p2: gp === 0 ? r3()*.055 : gp === 2 ? Math.random() : Math.sin(a)*r,
-        d:.5+Math.random()*3.6, du:1+Math.random()*1.1, cu:(Math.random()-.5)*.55, done:false}); }
-    for (let k = 0; k < 4; k++) if (!PTN[k]) PTN[k] = 1;
-  }
-  function drawPT() {
-    if (!PT) return;
-    og.clearRect(0,0,ov.width,ov.height);
-    if (ti > 6.6) { endIntro(); return; }
-    const rc = cv.getBoundingClientRect(), fin = ss(0,.6,ti);
-    for (let i = 0; i < PT.length; i++) { const p = PT[i]; if (p.done) continue; const u = (ti-p.d)/p.du;
-      if (u < 0) { og.fillStyle = rgba(cc,.07*fin); og.fillRect(p.sx,p.sy,1,1); continue; }                 // far out: barely visible
-      const T2 = target(p);
-      if (u >= 1) { p.done = true; inbox.push(T2[0],T2[1]); arr[p.g]++; continue; }
-      const e = u*u*u, dx = rc.left+T2[0]/S*rc.width-p.sx, dy = rc.top+T2[1]/S*rc.height-p.sy, w = Math.sin(u*Math.PI)*p.cu*(1-e);
-      og.fillStyle = rgba(cc,.07+.93*e); og.fillRect(p.sx+dx*e-dy*w, p.sy+dy*e+dx*w, 1, 1); }                // lights up as it closes in; always 1 px
+  /* ---------- fresh ink for one frame ---------- */
+  /** @param {Anatomy} anatomy  @param {BrainMotion} motion */
+  function createInk(anatomy, motion) {
+    const { size, middle, fibres } = anatomy;
+    const scale = size / 768;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+
+    /** @param {number[]} spot  @param {number} edge  @param {string} color */
+    function drawSpeck([x, y], edge, color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(x - edge / 2, y - edge / 2, edge, edge);
+    }
+
+    /** @param {number} x  @param {number} y  @param {number} radius  @param {[number, string][]} stops */
+    function fillGlow(x, y, radius, stops) {
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      stops.forEach(([offset, color]) => glow.addColorStop(offset, color));
+      ctx.fillStyle = glow;
+      ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+
+    /** @param {number} index  @param {number[]} color  @param {number} lineWidth  @param {number} alpha
+     *  @param {number} strength */
+    function drawWaveLine(index, color, lineWidth, alpha, strength) {
+      ctx.beginPath();
+      for (let i = 0; i <= 120; i++) {
+        const x = i / 120;
+        const envelope = Math.pow(Math.sin(x * Math.PI), 1.5);
+        const centreBoost = 1 + 1.1 * Math.exp(-Math.pow((x - 0.5) / 0.11, 2));
+        const amplitude = size * (0.012 + 0.1 * motion.loudness) * envelope * centreBoost * (index === 2 ? 1.5 : 1);
+        const y = anatomy.waveBend(x) + anatomy.waveRipple(x, index * 3) * amplitude * strength;
+        if (i) ctx.lineTo(anatomy.waveX(x), y);
+        else ctx.moveTo(anatomy.waveX(x), y);
+      }
+      const fade = ctx.createLinearGradient(-size * 0.36, 0, size * 0.36, 0);
+      [[0, 0], [0.3, 0.6], [0.5, 1], [0.7, 0.6], [1, 0]].forEach(([offset, share]) => {
+        fade.addColorStop(offset, rgba(color, alpha * strength * share));
+      });
+      ctx.strokeStyle = fade;
+      ctx.lineWidth = lineWidth * scale;
+      ctx.stroke();
+    }
+
+    /** @param {number} strength */
+    function drawVoiceWave(strength) {
+      ctx.save();
+      ctx.translate(middle, middle);
+      ctx.rotate(motion.waveAngle);
+      drawWaveLine(0, WHITE, 1.3, 0.5, strength);
+      drawWaveLine(1, motion.accent, 1, 0.3, strength);
+      drawWaveLine(2, motion.color, 1, 0.3, strength);
+      ctx.restore();
+    }
+
+    /** @param {number} strength */
+    function drawCore(strength) {
+      const { loudness, thinking, beat, color } = motion;
+      const radius = size * (0.035 + 0.07 * loudness + 0.02 * thinking);
+      const alpha = (0.007 + 0.028 * loudness + 0.01 * thinking + 0.014 * beat) * strength;
+      fillGlow(middle, middle, radius,
+        [[0, rgba(WHITE, alpha)], [0.35, rgba(color, alpha * 0.6)], [1, 'rgba(0,0,0,0)']]);
+    }
+
+    /** @param {number} density */
+    function drawDust(density) {
+      // specks that fall in from outside (far less while idle)
+      const count = Math.floor(5 * motion.dust * density + Math.random());
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * TAU;
+        const distance = size * (0.14 + Math.random() * 0.34);
+        /** @type {[number, number]} */
+        const spot = [middle + Math.cos(angle) * distance, middle + Math.sin(angle) * distance];
+        drawSpeck(spot, 2 * scale, rgba(i % 3 ? motion.color : WHITE, 0.7));
+      }
+    }
+
+    /** @param {number} strength */
+    function drawLobes(strength) {
+      const { beat, loudness, time, color } = motion;
+      const radius = size * (0.085 + 0.02 * beat + 0.03 * loudness);
+      [-1, 1].forEach((side) => {
+        const x = middle + side * size * (0.045 + 0.01 * beat);
+        const y = middle + size * 0.008 * Math.sin(time * 0.5 + side);
+        fillGlow(x, y, radius, [[0, rgba(color, (0.012 + 0.012 * beat) * strength)], [1, rgba(color, 0)]]);
+      });
+    }
+
+    /** @param {number[][]} points  @param {string} color */
+    function strokePoints(points, color) {
+      ctx.beginPath();
+      points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+
+    /** @param {number} strength */
+    function drawFibres(strength) {
+      // smooth curves with a short bright stretch travelling along each one (inward, or outward while speaking)
+      const { activity, speaking, loudness, thinking } = motion;
+      ctx.lineWidth = 1.2 * scale;
+      fibres.forEach((fibre, i) => {
+        const points = [];
+        for (let j = 0; j <= FIBRE_POINTS; j++) points.push(anatomy.fibrePoint(fibre, j / FIBRE_POINTS));
+        strokePoints(points, rgba(i % 4 ? motion.color : motion.accent, 0.035 * strength));
+        const travelled = (activity * fibre.speed + fibre.phase) % 1.6;
+        const bright = Math.round((speaking < 0.5 ? 1.25 - travelled : travelled) * FIBRE_POINTS);
+        if (strength <= 0.9 || bright < 1 || bright > FIBRE_POINTS - 2) return;
+        strokePoints(points.slice(bright - 1, bright + 3), rgba(WHITE, 0.05 + 0.12 * loudness + 0.08 * thinking));
+      });
+    }
+
+    /** @param {Intro} intro */
+    function draw(intro) {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, size, size);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineJoin = 'round';
+      drawVoiceWave(intro.strength[PARTS.WAVE]);
+      drawCore(intro.strength[PARTS.CORE]);
+      intro.takeArrivals().forEach((spot) => drawSpeck(spot, 1.4 * scale, rgba(WHITE, 0.95)));
+      drawDust(intro.dustDensity());
+      drawLobes(intro.strength[PARTS.CORE]);
+      drawFibres(intro.strength[PARTS.FIBRE]);
+    }
+
+    return { canvas, draw };
   }
 
-  // ---------- frame loop ----------
-  let raf = 0, last = 0, acc = 0, dead = false;
-  const api = {nodes: FI.length, links: 0, ms: 0, canvas: cv,
-    setFps: f => { fps = f > 15 ? 120 : (f || 30); },          // GPU machines: screen rate (up to 120); no-GPU machines keep the HUD's low cap
-    setState: s => { if (COLS[s]) state = s; },
-    setLevel: v => { level = Math.max(0, Math.min(1, +v || 0)); },
-    intro, destroy: () => { dead = true; cancelAnimationFrame(raf); endIntro(); }};
-  function frame(ms) {
-    if (dead) return; raf = requestAnimationFrame(frame);
-    const dt = Math.min(.1, (ms-last)/1000); if (dt < 1/fps-.002) return; last = ms;
-    acc += dt*HZ; let n = Math.min(6, Math.floor(acc)); acc -= n; if (acc > 6) acc = 0; if (n < 1) return;
-    const t0 = performance.now(), mx = Math.max(cc[0],cc[1],cc[2]), D = .986;
-    for (let i = 0; i < n; i++) sim();
-    drawInk();
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,inkT); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,ic);
-    gl.useProgram(fb); gl.uniform1i(U.prev,0); gl.uniform1i(U.ink,1);
-    gl.uniform1f(U.t,t); gl.uniform1f(U.lvl,lvl); gl.uniform1f(U.spd,SPD[state]); gl.uniform1f(U.th,th);
-    gl.uniform1f(U.pull,.0062*(1+.6*IG)); gl.uniform1f(U.dir,1-2*spk);
-    gl.uniform3f(U.dec, D-(1-cc[0]/mx)*.0225, D-(1-cc[1]/mx)*.0225, D-(1-cc[2]/mx)*.0225);    // trails age into the state colour
-    gl.activeTexture(gl.TEXTURE0);
-    for (let i = 0; i < n; i++) { gl.bindTexture(gl.TEXTURE_2D,T[cur]); gl.bindFramebuffer(gl.FRAMEBUFFER,F[1-cur]); gl.drawArrays(gl.TRIANGLE_STRIP,0,4); cur = 1-cur; }
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.bindTexture(gl.TEXTURE_2D,T[cur]); gl.useProgram(show);
-    gl.uniform1i(US.buf,0); gl.uniform3f(US.col,cc[0]/255,cc[1]/255,cc[2]/255); gl.uniform1f(US.lvl,lvl); gl.uniform1f(US.th,th); gl.uniform1f(US.ii,I1);
-    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-    drawPT();
-    api.ms = performance.now()-t0;
+  /* ---------- intro: faint 1 px pixels all over the window, sucked in at random, each landing on its own spot.
+     strength: per part how much of it is built (its share of arrived pixels, eased); 1 without an intro ---------- */
+  /** @param {Anatomy} anatomy  @param {BrainMotion} motion  @param {HTMLCanvasElement} brainCanvas
+   *  @param {number} particleShare */
+  function createIntro(anatomy, motion, brainCanvas, particleShare) {
+    const { size, middle, fibres } = anatomy;
+    const strength = [1, 1, 1, 1];
+    /** @type {?HTMLCanvasElement} */
+    let overlay = null;
+    /** @type {?CanvasRenderingContext2D} */
+    let overlayContext = null;
+    /** @type {?IntroPixel[]} */
+    let pixels = null;
+    let elapsed = Infinity;   // seconds since the start, at normal speed
+    let stretch = 1;          // how much longer than normal this intro is
+    /** @type {number[]} */
+    let totals = [];
+    /** @type {number[]} */
+    let arrived = [];
+    /** @type {number[][]} */
+    let arrivals = [];        // spots reached since the last frame
+
+    function randomPart() {
+      const choice = Math.random();
+      if (choice < 0.24) return PARTS.CORE;
+      if (choice < 0.56) return PARTS.WAVE;
+      return choice < 0.88 ? PARTS.FIBRE : PARTS.BODY;
+    }
+
+    // about normally distributed around 0
+    const randomSpread = () => Math.random() + Math.random() + Math.random() - 1.5;
+
+    /** @param {number} part */
+    function randomTarget(part) {
+      // returns the function that finds the pixel's spot; the wave and the fibres move while it is on its way
+      if (part === PARTS.WAVE) {
+        const x = 0.5 + (Math.random() + Math.random() - 1) * 0.5;
+        return () => anatomy.wavePoint(x);
+      }
+      if (part === PARTS.FIBRE) {
+        const fibre = fibres[Math.floor(Math.random() * fibres.length)];
+        const along = Math.random();
+        return () => anatomy.fibrePoint(fibre, along);
+      }
+      let spot;
+      if (part === PARTS.CORE) {
+        spot = [middle + randomSpread() * 0.07 * size, middle + randomSpread() * 0.055 * size];
+      } else {
+        const distance = (0.03 + 0.15 * Math.sqrt(Math.random())) * size;
+        const angle = Math.random() * TAU;
+        spot = [middle + Math.cos(angle) * distance, middle + Math.sin(angle) * distance];
+      }
+      return () => spot;
+    }
+
+    function createPixel() {
+      const part = randomPart();
+      return {
+        part,
+        startX: Math.random() * overlay.width,
+        startY: Math.random() * overlay.height,
+        target: randomTarget(part),
+        delay: 0.5 + Math.random() * 3.6,
+        duration: 1 + Math.random() * 1.1,
+        curve: (Math.random() - 0.5) * 0.55,
+      };
+    }
+
+    function end() {
+      if (overlay) overlay.remove();
+      overlay = overlayContext = pixels = null;
+      elapsed = Infinity;
+      strength.fill(1);
+    }
+
+    /** @param {number} seconds */
+    function start(seconds) {
+      end();
+      stretch = model.introSeconds(seconds) / INTRO_LENGTH;
+      elapsed = 0;
+      strength.fill(0);
+      arrivals = [];
+      overlay = document.createElement('canvas');
+      overlay.style.cssText =
+        'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:102';
+      overlay.width = window.innerWidth;
+      overlay.height = window.innerHeight;
+      document.body.appendChild(overlay);
+      overlayContext = overlay.getContext('2d');
+      const count = model.particleCount(overlay.width, overlay.height, particleShare);
+      pixels = Array.from({ length: count }, createPixel);
+      totals = strength.map((_, part) => pixels.filter((pixel) => pixel.part === part).length || 1);
+      arrived = [0, 0, 0, 0];
+    }
+
+    function step() {
+      if (!pixels) return;
+      elapsed += 1 / STEPS_PER_SECOND / stretch;
+      strength.forEach((value, part) => {   // each part only shines as much as its pixels have arrived
+        strength[part] = value + (arrived[part] / totals[part] - value) * 0.04;
+      });
+    }
+
+    /** @param {IntroPixel} pixel  @param {DOMRect} box  @param {number} fadeIn */
+    function drawPixel(pixel, box, fadeIn) {
+      // returns false once the pixel has landed
+      const progress = (elapsed - pixel.delay) / pixel.duration;
+      if (progress < 0) {   // far out: barely visible
+        overlayContext.fillStyle = rgba(motion.color, 0.07 * fadeIn);
+        overlayContext.fillRect(pixel.startX, pixel.startY, 1, 1);
+        return true;
+      }
+      const spot = pixel.target();
+      if (progress >= 1) {
+        arrivals.push(spot);
+        arrived[pixel.part]++;
+        return false;
+      }
+      const near = progress * progress * progress;
+      const dx = box.left + spot[0] / size * box.width - pixel.startX;
+      const dy = box.top + spot[1] / size * box.height - pixel.startY;
+      const sideways = Math.sin(progress * Math.PI) * pixel.curve * (1 - near);
+      overlayContext.fillStyle = rgba(motion.color, 0.07 + 0.93 * near);   // lights up as it closes in
+      overlayContext.fillRect(
+        pixel.startX + dx * near - dy * sideways, pixel.startY + dy * near + dx * sideways, 1, 1);
+      return true;
+    }
+
+    function draw() {
+      if (!pixels) return;
+      if (elapsed > INTRO_LENGTH) {
+        end();
+        return;
+      }
+      overlayContext.clearRect(0, 0, overlay.width, overlay.height);
+      const box = brainCanvas.getBoundingClientRect();
+      const fadeIn = smoothstep(0, 0.6, elapsed);
+      pixels = pixels.filter((pixel) => drawPixel(pixel, box, fadeIn));
+    }
+
+    function takeArrivals() {
+      const spots = arrivals;
+      arrivals = [];
+      return spots;
+    }
+
+    return {
+      strength, start, end, step, draw, takeArrivals,
+      dustDensity: () => smoothstep(5.4, 6.6, elapsed),
+      // while the pixels come in the vortex pulls harder
+      pull: () => (pixels ? (1 - smoothstep(2.2, 4.8, elapsed)) * smoothstep(0, 0.6, elapsed) : 0),
+    };
   }
-  cv.addEventListener('webglcontextlost', e => { e.preventDefault(); dead = true; cancelAnimationFrame(raf); endIntro(); });
-  raf = requestAnimationFrame(ms => { last = ms; raf = requestAnimationFrame(frame); });
-  return api;
-};
+
+  /** Returns null without WebGL or when the graphics driver rejects a shader.
+   *  @param {HTMLCanvasElement} canvas  @param {{detail?: number, fps?: number}} [options]  detail: 0.5, 0.75 or 1
+   *  @returns {?RunningBrain} */
+  window.JarvisBrain = function (canvas, options = {}) {
+    const { size, particles } = model.quality(options.detail ?? 1);
+    canvas.width = canvas.height = size;
+    const gl = canvas.getContext('webgl', { alpha: false, antialias: false });
+    if (!gl) return null;
+    let vortex;
+    try {
+      vortex = createVortex(gl, size);
+    } catch (error) {
+      console.warn('jarvis-brain: ' + error.message);
+      return null;
+    }
+    const motion = model.createMotion();
+    const anatomy = createAnatomy(size, motion);
+    const ink = createInk(anatomy, motion);
+    const intro = createIntro(anatomy, motion, canvas, particles);
+    let fps = model.frameLimit(options.fps);
+    let frameRequest = 0;
+    let lastFrame = 0;
+    let pendingSteps = 0;
+
+    /** @param {number} seconds */
+    function takeSteps(seconds) {
+      // whole simulation steps for the time that passed; after a long pause the backlog is dropped
+      pendingSteps += seconds * STEPS_PER_SECOND;
+      const steps = Math.min(MAX_STEPS_PER_FRAME, Math.floor(pendingSteps));
+      pendingSteps -= steps;
+      if (pendingSteps > MAX_STEPS_PER_FRAME) pendingSteps = 0;
+      return steps;
+    }
+
+    /** @param {number} now */
+    function frame(now) {
+      frameRequest = requestAnimationFrame(frame);
+      const elapsed = (now - lastFrame) / 1000;
+      if (elapsed < 1 / fps - 0.002) return;
+      lastFrame = now;
+      const steps = takeSteps(Math.min(0.1, elapsed));
+      if (steps < 1) return;
+      const startedAt = performance.now();
+      for (let i = 0; i < steps; i++) {
+        model.stepMotion(motion);
+        intro.step();
+      }
+      ink.draw(intro);
+      vortex.runFeedback(steps, ink.canvas, motion, intro.pull());
+      vortex.show(motion, intro.strength[PARTS.CORE]);
+      intro.draw();
+      brain.ms = performance.now() - startedAt;
+    }
+
+    function destroy() {
+      cancelAnimationFrame(frameRequest);
+      intro.end();
+    }
+
+    /** @type {RunningBrain} */
+    const brain = {
+      canvas,
+      ms: 0,   // drawing time of the last frame
+      setFps: (value) => { fps = model.frameLimit(value); },
+      setState: (state) => { if (Object.hasOwn(STATES, state)) motion.state = state; },
+      setLevel: (level) => { motion.level = Math.max(0, Math.min(1, Number(level) || 0)); },
+      intro: (seconds) => {
+        vortex.clear();
+        intro.start(seconds);
+      },
+      destroy,
+    };
+    canvas.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();
+      destroy();
+    });
+    frameRequest = requestAnimationFrame((now) => {
+      lastFrame = now;
+      frameRequest = requestAnimationFrame(frame);
+    });
+    return brain;
+  };
 })();

@@ -7,9 +7,10 @@ SOUL.md is the only place they are stored; the HUD settings edit the lines.
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
+
+from openjarvis.tools.jarvis_home import write_text_atomic
 
 DEFAULT_TONES: dict[str, str] = {
     "angry": "calm, short and factual; no jokes, solve the problem first",
@@ -38,7 +39,7 @@ _TAG = re.compile(r"^\[mood: [a-z]+\] ")
 
 def strip_mood_tag(text: str) -> str:
     """The question without its mood tag (for memory and search)."""
-    return _TAG.sub("", text) if isinstance(text, str) else text
+    return _TAG.sub("", text)
 
 
 def parse_tones(soul: str) -> dict[str, str]:
@@ -77,7 +78,5 @@ def write_tones(path: Path, tones: dict[str, str]) -> dict[str, str]:
     old = path.read_text(encoding="utf-8") if path.exists() else ""
     new = with_tones(old, tones)
     if new != old:
-        tmp = path.with_suffix(".md.tmp")
-        tmp.write_text(new, encoding="utf-8")
-        os.replace(tmp, path)
+        write_text_atomic(path, new)
     return parse_tones(path.read_text(encoding="utf-8"))

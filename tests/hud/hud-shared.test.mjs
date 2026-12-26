@@ -1,16 +1,16 @@
-// Tests for frontend/public/hud-shared.js and the contract between hud.html, hud-boot.js and hud-local.js.
+// Tests for frontend/public/hud-shared.js and the contract between hud.html and its scripts.
 // No packages needed (Node 22 or newer):   node --test "tests/hud/*.test.mjs"
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import vm from 'node:vm';
 
 const pub = new URL('../../frontend/public/', import.meta.url);
-const read = (name) => readFileSync(new URL(name, pub), 'utf8');
+const read = (name) => readFileSync(new URL(name, pub), 'utf8').replaceAll('\r\n', '\n'); // Windows checkouts have CRLF
 
-function loadShared(port = '5173') {
-  const window = { location: { port } };
-  vm.runInNewContext(read('hud-shared.js'), { window, location: window.location });
+function loadShared(port = '5173', { localStorage, ...more } = {}) {
+  const window = { location: { port }, ...more };
+  vm.runInNewContext(read('hud-shared.js'), { window, location: window.location, localStorage });
   return window.JarvisHud;
 }
 
@@ -75,38 +75,96 @@ test('hud.html loads hud-shared.js before every other script', () => {
   assert.equal(html.indexOf('<script src="hud-shared.js"></script>'), first);
 });
 
-test('hud-boot.js and hud-local.js only use JarvisHud members that hud-shared.js defines', () => {
-  const H = loadShared(), known = new Set(Object.keys(H));
-  for (const file of ['hud-boot.js', 'hud-local.js', 'hud.html']) {
-    if (!existsSync(new URL(file, pub))) continue;   // hud-local.js is private (not in the public repo)
-    const used = new Set([...read(file).matchAll(/JarvisHud\.([A-Za-z]+)/g)].map((m) => m[1]));
-    for (const name of used) assert.ok(known.has(name), file + ' uses JarvisHud.' + name);
+test('the page scripts of hud.html exist and are the ones listed in hud-shared.js, in this order', () => {
+  const listed = read('hud-shared.js').match(/loaded in this order:([\s\S]*?)\n\n/)[1].match(/hud-[\w-]+/g);
+  const html = read('hud.html');
+  const inPage = [...html.matchAll(/<script src="(hud-[\w-]+)\.js"/g)].map((m) => m[1]);
+  const written = html.match(/of \[([^\]]+)\]\) document\.write/)[1].match(/hud-[\w-]+/g); // the boot animation
+  assert.deepEqual([...inPage, ...written], listed);
+  const optional = ['hud-home', 'hud-local']; // made by the installer, or private
+  for (const name of listed) assert.ok(optional.includes(name) || existsSync(new URL(name + '.js', pub)), name);
+});
+
+test('hud.html keeps the marks that the build scripts replace', () => {
+  const html = read('hud.html');
+  for (const mark of ['<meta charset="utf-8"><title>', '<script src="hud-home.js" onerror="this.remove()"></script>',
+    '<script src="hud-local.js" onerror="this.remove()"></script>', 'customized by Chris']) {
+    assert.equal(html.split(mark).length, 2, mark);
   }
-  const capture = new Set(Object.keys(H.capture));
-  for (const m of read('hud-boot.js').matchAll(/capture\.([A-Za-z]+)/g)) assert.ok(capture.has(m[1]), 'capture.' + m[1]);
 });
 
-test('hud.html records captured texts with the documented TextRecord fields', () => {
-  const m = read('hud.html').match(/CAP\.texts\.set\(.*?,\{([^}]*)\}\)/);
-  assert.ok(m, 'text recorder found');
-  const fields = m[1].split(',').map((f) => f.split(':')[0].trim()).sort();
-  assert.deepEqual(fields, ['align', 'alpha', 'color', 'size', 'text', 'x', 'y']);
-});
-
-test('home world commands (private hud-local.js, skipped when it is missing)', (t) => {
-  if (!existsSync(new URL('hud-local.js', pub))) return t.skip('hud-local.js not present');
-  const el = () => ({ style: {}, appendChild() {}, setAttribute() {}, firstChild: null });
-  const window = {};
-  const document = { createElement: el, head: { appendChild() {} }, body: { append() {} }, documentElement: { classList: { add() {}, remove() {}, contains: () => false } } };
+test('the scripts only use JarvisHud members that hud-shared.js documents and defines', () => {
   const H = loadShared();
-  vm.runInNewContext(read('hud-local.js'), { window, document, JarvisHud: H, addEventListener() {}, location: { origin: 'http://x' }, add() {} });
-  const parse = window.homeWorld.parseCommand;
-  assert.equal(parse('show my home'), 'open');
-  assert.equal(parse('Please open the house world.'), 'open');
-  assert.equal(parse('close home'), 'close');
-  assert.equal(parse('hide my flat'), 'close');
-  assert.equal(parse('what is the weather at home'), null);
-  assert.equal(parse('show me my home office plans'), null);
-  assert.equal(H.handleAsk('show my home'), true);
-  assert.equal(H.handleAsk('turn on the kitchen lights'), false);
+  const known = new Set(Object.keys(H));
+  const documented = read('hud-shared.js').split('*/')[0];
+  const files = readdirSync(pub).filter((file) => /^hud.*\.(js|html)$/.test(file) && file !== 'hud-shared.js');
+  assert.ok(files.length > 20);
+  for (const file of files) {
+    for (const [, name] of read(file).matchAll(/JarvisHud\.([A-Za-z]+)/g)) assert.ok(known.has(name), file + ' uses JarvisHud.' + name);
+  }
+  const handOver = Object.keys(H.bootHandOver);
+  for (const name of handOver) assert.match(documented, new RegExp('^ {5}' + name + '\\b', 'm'), name);
+  const used = [...read('hud-boot.js').matchAll(/handOver\.([A-Za-z]+)/g)].map((m) => m[1]);
+  assert.ok(used.length > 5);
+  for (const name of used) assert.ok(handOver.includes(name), 'bootHandOver.' + name);
+});
+
+test('COMPACT in the settings counts for every caller that does not say otherwise', () => {
+  const H = loadShared('5173', { HUDS: { compact: true } });
+  assert.equal(H.layout(3440, 1000).cmp, true);
+  assert.equal(H.layout(3440, 1000, false).cmp, false);
+});
+
+test('wake word and voice engine have their own addresses, direct and behind the gateway', () => {
+  const [direct, phone] = [loadShared(), loadShared('8443')];
+  assert.deepEqual([direct.wakeUrl(), direct.voiceUrl('/mood')], ['http://127.0.0.1:8766', 'http://127.0.0.1:8767/mood']);
+  assert.deepEqual([phone.wakeUrl(), phone.voiceUrl('/mood')], ['/wake', '/voice/mood']);
+});
+
+test('routeDirectRequests: behind the gateway the direct helper addresses of extension scripts are rewritten, other requests are not', () => {
+  const asked = [];
+  const fetch = (url, options) => asked.push([url, options]);
+  const window = { location: { port: '8443' }, fetch };
+  vm.runInNewContext(read('hud-shared.js'), { window, location: window.location });
+  assert.equal(window.fetch, fetch, 'loading alone changes nothing');
+  window.JarvisHud.routeDirectRequests();
+  const options = { method: 'POST' };
+  window.fetch('http://127.0.0.1:8765/some/page', options);
+  window.fetch('http://127.0.0.1:8766/');
+  window.fetch('/v1/savings');
+  assert.deepEqual(asked, [['/helper/some/page', options], ['/wake/', undefined], ['/v1/savings', undefined]]);
+  const direct = { location: { port: '5173' }, fetch };
+  vm.runInNewContext(read('hud-shared.js'), { window: direct, location: direct.location });
+  direct.JarvisHud.routeDirectRequests();
+  assert.equal(direct.fetch, fetch);
+});
+
+test('storage: values are kept, null removes them, and a blocked storage is no error', () => {
+  const kept = new Map();
+  const localStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) };
+  const H = loadShared('5173', { localStorage });
+  H.writeStorage('a', '1');
+  assert.equal(H.readStorage('a'), '1');
+  H.writeStorage('a', null);
+  assert.equal(H.readStorage('a'), null);
+  const blocked = loadShared(); // no localStorage at all
+  assert.doesNotThrow(() => blocked.writeStorage('a', '1'));
+  assert.equal(blocked.readStorage('a'), null);
+});
+
+test('the phone layout needs a narrow and clearly upright window', () => {
+  const { isPhone } = loadShared();
+  assert.deepEqual([[390, 844], [820, 862], [820, 860], [821, 1200], [844, 390]].map(([W, H]) => isPhone(W, H)), [true, true, false, false, false]);
+});
+
+test('helperJson: a failed status or an error in the answer is an error with the reason of the helper', async () => {
+  const ask = (response) => {
+    const window = { location: { port: '5173' } };
+    vm.runInNewContext(read('hud-shared.js'), { window, location: window.location, fetch: async () => response });
+    return window.JarvisHud.helperJson('/x');
+  };
+  assert.deepEqual(await ask({ ok: true, json: async () => ({ ok: false }) }), { ok: false });
+  await assert.rejects(ask({ ok: true, json: async () => ({ error: 'unknown model' }) }), { message: 'unknown model' });
+  await assert.rejects(ask({ ok: false, status: 403, json: async () => ({ text: 'refused', error: 'forbidden' }) }), { message: 'refused' });
+  await assert.rejects(ask({ ok: false, status: 502, json: async () => { throw new SyntaxError('no JSON'); } }), { message: 'HTTP 502' });
 });

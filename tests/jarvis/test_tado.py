@@ -61,19 +61,18 @@ def test_valid_temp(value, ok):
     ],
 )
 def test_find_zone(spoken, name):
-    zone, why = tado.find_zone(ZONES, spoken)
-    assert zone.name == name and why == ""
+    assert tado.find_zone(ZONES, spoken).name == name
 
 
 def test_find_zone_refuses_unknown_and_ambiguous():
-    assert tado.find_zone(ZONES, "garage") == (
-        None,
-        "No such zone. Zones: Living Room, Kitchen, Bathroom, Temp Sensor",
+    with pytest.raises(tado.InputError) as err:
+        tado.find_zone(ZONES, "garage")
+    assert str(err.value) == (
+        "No such zone. Zones: Living Room, Kitchen, Bathroom, Temp Sensor"
     )
     twins = [_zone(1, "Office"), _zone(2, "Office")]
-    assert tado.find_zone(twins, "office")[1].startswith(
-        "Several zones share that name."
-    )
+    with pytest.raises(tado.InputError, match="Several zones share that name."):
+        tado.find_zone(twins, "office")
 
 
 def test_matches():
@@ -145,12 +144,28 @@ def test_unconfirmed_change_is_a_failure(fake):
     [
         ({"action": "set", "room": "kitchen"}, "Temperature missing."),
         (
+            {"action": "set", "room": "kitchen", "temperature": "warm"},
+            "Temperature must be a number.",
+        ),
+        (
+            {"action": "boost", "room": "kitchen", "minutes": "long"},
+            "Minutes must be a number.",
+        ),
+        (
             {"action": "set", "room": "kitchen", "temperature": 30},
             "Temperature must be between 5.0 and 25.0 C.",
         ),
         (
             {"action": "boost", "room": "kitchen", "minutes": 500},
             "Minutes must be between 5 and 120.",
+        ),
+        (
+            {"action": "boost", "room": "kitchen", "temperature": "warm"},
+            "Temperature must be a number.",
+        ),
+        (
+            {"action": "set", "room": "garage", "temperature": 20},
+            "No such zone. Zones: Living Room, Kitchen, Bathroom, Temp Sensor",
         ),
         (
             {"action": "warp", "room": "kitchen"},
@@ -197,7 +212,7 @@ def test_login_script_saves_the_token_where_the_tool_reads_it(monkeypatch):
     monkeypatch.setattr(tado_login, "Tado", FakeTado)
     monkeypatch.setattr(tado_login.webbrowser, "open", lambda url: False)
     tado_login.main()
-    assert made == {"token": tado.TOKEN_FILE, "activated": True}
+    assert made == {"token": str(tado.TOKEN_FILE), "activated": True}
 
 
 def test_missing_login_says_not_logged_in(tmp_path, monkeypatch):

@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import getpass
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from openjarvis.tools.oxxify_protocol import (
     DEFAULT_PASSWORD,
@@ -29,8 +30,9 @@ from openjarvis.tools.oxxify_protocol import (
 )
 from openjarvis.tools.oxxify_vent import (
     DEFAULT_NAME,
+    SettingsError,
     describe,
-    load_cfg,
+    load_cfg_for_user,
     read_configured_status,
     save_cfg,
 )
@@ -48,6 +50,22 @@ DEBUG_QUESTIONS = [
 
 class StopCommand(Exception):
     """Ends a command with a message for the user (main prints it, exit code 1)."""
+
+
+@contextmanager
+def unit_errors_explained() -> Iterator[None]:
+    """While talking to the unit: a refusal or silence becomes a StopCommand."""
+    try:
+        yield
+    except AuthError as exc:
+        raise StopCommand(
+            "Wrong password. Look it up in the Oxxify app (device settings) and run"
+            " setup again."
+        ) from exc
+    except OSError as exc:
+        raise StopCommand(
+            "The ventilation unit did not answer (is it powered and on the Wi-Fi?)."
+        ) from exc
 
 
 def ask_password() -> str:
@@ -82,8 +100,8 @@ def debug_answer(raw: bytes | None) -> str:
     reply = parse_packet(raw)
     if not reply:
         return "unreadable answer, %d bytes" % len(raw)
-    fields = {hex(k): v.hex() for k, v in reply[2].items()}
-    return "func %02x data %s" % (reply[1], fields)
+    fields = {hex(k): v.hex() for k, v in reply.params.items()}
+    return "func %02x data %s" % (reply.function, fields)
 
 
 def cmd_discover(_args: list[str]) -> None:
@@ -108,20 +126,20 @@ def cmd_setup(args: list[str]) -> None:
     ip, did = pick_unit(units)
     print("Found the unit at %s (id %s)." % (ip, did))
     pwd = args[0] if args else ask_password()
-    try:
+    with unit_errors_explained():
         st = read_status(ip, did, pwd)
-    except AuthError as exc:
-        raise StopCommand(
-            "Wrong password. Look it up in the Oxxify app (device settings) and run"
-            " setup again."
-        ) from exc
     save_cfg({"ip": ip, "id": did, "password": pwd, "name": DEFAULT_NAME})
     print("Saved. " + describe(st))
 
 
 def cmd_status(_args: list[str]) -> None:
-    cfg = load_cfg()
-    print(describe(read_configured_status(cfg), cfg["name"]))
+    try:
+        cfg = load_cfg_for_user()
+    except SettingsError as exc:
+        raise StopCommand(str(exc)) from exc
+    with unit_errors_explained():
+        st = read_configured_status(cfg)
+    print(describe(st, cfg["name"]))
 
 
 COMMANDS: dict[str, Callable[[list[str]], None]] = {

@@ -30,9 +30,11 @@ class WordEmbedder(Embedder):
         self.calls = 0
         self.delay = 0.0
         self.offline = False
+        self.started = threading.Event()  # set when embed() begins
 
     def embed(self, texts):
         self.calls += 1
+        self.started.set()
         if self.offline:
             raise ConnectionError("LM Studio not running")
         time.sleep(self.delay)
@@ -155,9 +157,10 @@ def test_store_during_rebuild_is_neither_lost_nor_doubled(memory):
     for i in range(3):
         PySQLiteParent.store(mem, "tado note %d" % i)
     emb.delay = 0.2  # slow rebuild
+    emb.started.clear()
     reader = threading.Thread(target=lambda: mem.retrieve("tado"))
     reader.start()
-    time.sleep(0.05)  # the rebuild is running now
+    assert emb.started.wait(5)  # the rebuild is running now
     mem.store("tado note new")
     reader.join()
     emb.delay = 0.0

@@ -4,16 +4,11 @@ from __future__ import annotations
 
 import io
 import json
-import sys
-from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parents[2] / "tools"
-for folder in (TOOLS, TOOLS / "npu"):
-    if str(folder) not in sys.path:
-        sys.path.append(str(folder))
+import wake_service
 
-import bench  # noqa: E402
-import wake_service  # noqa: E402
+import bench
+from openjarvis.tools.hue_control import HueTool
 
 
 def test_tools_called_reads_the_tool_log():
@@ -83,3 +78,21 @@ def test_counter_only_for_this_pc_and_the_hud():
     rebinding = FakeRequest("evil.example:8766")
     wake_service.CounterHandler.do_GET(rebinding)
     assert rebinding.code == 403
+
+
+def test_the_benchmark_only_names_tools_that_exist():
+    with open(bench.QUESTIONS_FILE, encoding="utf-8") as f:
+        cases = json.load(f)
+    hue = [c["q"] for c in cases if c["tool"] == HueTool.tool_id]
+    assert len(hue) == 2 and not any("hue_" in c["q"] for c in cases)
+    for question in hue:
+        action = question.split("action ")[1].split()[0]
+        assert action in HueTool().spec.parameters["properties"]["action"]["enum"]
+
+
+def test_a_server_error_fails_the_question_and_not_the_run(monkeypatch):
+    def down(_url, _body):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(bench, "post_json", down)
+    assert bench.ask("gemma", "Hello") == "ERROR connection refused"

@@ -8,60 +8,89 @@ the same clear message.
 from __future__ import annotations
 
 import json
-import logging
-import os
 import re
+import socket
 import time
 import urllib.request
 from typing import Any
 
-try:  # Windows only: the user's saved environment variables
-    import winreg
-except ImportError:
-    winreg = None
+from openjarvis.tools import device_log, jarvis_home
+from openjarvis.tools.tool_reply import InputError
+from openjarvis.tools.user_env import is_private_ip, user_env
 
-from openjarvis.tools import jarvis_home
-from openjarvis.tools import device_log
-
-logger = logging.getLogger(__name__)
-
-_JARVIS_DIR = jarvis_home.JARVIS_DIR
-KEY_FILE = os.path.join(_JARVIS_DIR, "hue-key.txt")  # app key: never print or share it
-LOG_FILE = os.path.join(_JARVIS_DIR, "hue-set-log.txt")
+KEY_FILE = jarvis_home.path("hue-key.txt")  # app key: never print or share it
+LOG_FILE = jarvis_home.path("hue-set-log.txt")
 TIMEOUT = 5  # seconds per bridge request
 ROOM_FILLER = ("the", "light", "lights", "lamp", "lamps", "room")
 BRIDGE_API_URL = "http://{host}/api/{key}{path}"  # the bridge's local v1 API
-_HOST_RE = re.compile(r"[A-Za-z0-9.\-]+(:\d{1,5})?")
+_HOST_RE = re.compile(r"([A-Za-z0-9.\-]+)(:\d{1,5})?")
+_NOT_IN_A_URL = re.compile(r"[\x00-\x20\x7f]")
 
 
 class HueBridgeError(RuntimeError):
     """The bridge is not configured or answered with an error entry."""
 
 
-class UnknownRoom(HueBridgeError):
+class UnknownRoom(HueBridgeError, InputError):
     """No room (or more than one) matches; the message lists the rooms."""
 
 
-def bridge_address() -> str:
-    """Bridge IP from HUE_BRIDGE_IP (read on each call), else the Windows settings.
+# For tool_reply.errors_as_replies: the bridge's own reason is worth showing.
+KNOWN_ERRORS: dict[type[Exception], str] = {
+    HueBridgeError: "{label}: {error}",
+    OSError: "Cannot reach the Hue bridge (is it on, and is the address right?).",
+}
 
-    The fallback matters when the helper was started before the variable was set.
+
+def bridge_address() -> str:
+    """Bridge address from HUE_BRIDGE_IP, read on each call; "" when it is not set."""
+    return user_env("HUE_BRIDGE_IP")
+
+
+def _is_at_home(host: str) -> bool:
+    """True for a home-network IP address or a name that leads to one.
+
+    A name without a dot or ending in .local is only ever answered inside the home
+    network, so it needs no look-up. Raises OSError for a name nobody knows.
     """
-    addr = os.environ.get("HUE_BRIDGE_IP", "").strip()
-    if addr:
-        return addr
-    if winreg is None:  # not Windows
-        return ""
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
-            return str(winreg.QueryValueEx(key, "HUE_BRIDGE_IP")[0]).strip()
-    except OSError:  # variable not set in the user settings either
-        return ""
+    if is_private_ip(host):
+        return True
+    if host.replace(".", "").isdigit():  # a public or broken IP address
+        return False
+    if "." not in host or host.lower().endswith(".local"):
+        return True
+    found = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    return any(is_private_ip(str(info[4][0]).split("%")[0]) for info in found)
+
+
+def _checked_address() -> str:
+    """The bridge address, only if it is in the home network.
+
+    The app key is sent to it over plain http, so a public address is refused.
+    """
+    addr = bridge_address()
+    if not addr:
+        raise HueBridgeError("no bridge address (set HUE_BRIDGE_IP)")
+    host = _HOST_RE.fullmatch(addr)
+    if not host:
+        raise HueBridgeError("HUE_BRIDGE_IP is not a plain host name or IP address")
+    if not _is_at_home(host.group(1)):
+        raise HueBridgeError("HUE_BRIDGE_IP must be a private network address")
+    return addr
 
 
 def _app_key() -> str:
-    with open(KEY_FILE, "r", encoding="utf-8") as f:
-        return f.read().strip()
+    try:
+        with open(KEY_FILE, "r", encoding="utf-8") as f:
+            key = f.read().strip()
+    except FileNotFoundError:
+        raise HueBridgeError(
+            "the bridge is not paired yet (run install-jarvis.ps1 again to pair it)"
+        ) from None
+    # urllib would name the whole URL, key included, in its own error message
+    if _NOT_IN_A_URL.search(key):
+        raise HueBridgeError("hue-key.txt does not hold a valid app key")
+    return key
 
 
 def _raise_on_bridge_error(reply: Any) -> None:
@@ -78,14 +107,10 @@ def _raise_on_bridge_error(reply: Any) -> None:
 def request(path: str, body: dict[str, Any] | None = None) -> Any:
     """GET ``/api/<key><path>`` (no body) or PUT the JSON body; return the reply.
 
-    Raises HueBridgeError when no valid bridge address is set or the bridge reports an
-    error; OSError (missing key file, network trouble) passes through unchanged.
+    Raises HueBridgeError when no valid bridge address is set, the bridge is not paired
+    or reports an error; OSError (network trouble) passes through unchanged.
     """
-    addr = bridge_address()
-    if not addr:
-        raise HueBridgeError("no bridge address (set HUE_BRIDGE_IP)")
-    if not _HOST_RE.fullmatch(addr):
-        raise HueBridgeError("HUE_BRIDGE_IP is not a plain host name or IP address")
+    addr = _checked_address()
     req = urllib.request.Request(
         BRIDGE_API_URL.format(host=addr, key=_app_key(), path=path),
         data=None if body is None else json.dumps(body).encode("utf-8"),
@@ -101,11 +126,12 @@ def request(path: str, body: dict[str, Any] | None = None) -> Any:
 
 def error_text(exc: BaseException) -> str:
     """Short, safe text for a tool reply: the bridge's reason, else the error type."""
-    return str(exc) if isinstance(exc, HueBridgeError) else type(exc).__name__
+    readable = isinstance(exc, (HueBridgeError, InputError))
+    return str(exc) if readable else type(exc).__name__
 
 
-def log_call(tool: str, params: dict[str, Any]) -> None:
-    """One shortened line per call in hue-set-log.txt (what was asked)."""
+def log_change(tool: str, params: dict[str, Any]) -> None:
+    """One shortened line in hue-set-log.txt for a change the bridge was sent."""
     device_log.append_change(LOG_FILE, "%s %s" % (tool, repr(params)[:300]))
 
 
@@ -122,8 +148,9 @@ def find_room(groups: dict[str, dict[str, Any]], text: str) -> tuple[str, str] |
     """Match a spoken room name to (group id, name); None when nothing or several fit.
 
     Order: exact name; exact without a plural "s"; a unique partial name; the phrase
-    without filler words (the, light(s), lamp(s), room) equal to a room name. The
-    last rule is strict on purpose: a looser one once switched the wrong room.
+    without filler words (the, light(s), lamp(s), room), with or without a plural
+    "s", equal to a room name. The last rule is strict on purpose: a looser one once
+    switched the wrong room.
     """
     want = text.strip().lower()
     if not want:
@@ -141,14 +168,13 @@ def find_room(groups: dict[str, dict[str, Any]], text: str) -> tuple[str, str] |
     loose = [
         (gid, name)
         for gid, name in candidates
-        if cleaned and name.lower() in (cleaned, cleaned[:-1])
+        if cleaned and name.lower() in (cleaned, cleaned.removesuffix("s"))
     ]
     return loose[0] if len(loose) == 1 else None
 
 
-def lookup_room(text: str) -> tuple[str, str]:
-    """(group id, room name) for a spoken room; UnknownRoom lists rooms if none fits."""
-    groups = request("/groups")
+def match_room(groups: dict[str, dict[str, Any]], text: str) -> tuple[str, str]:
+    """Like find_room, but raises UnknownRoom (with the rooms) when none fits."""
     match = find_room(groups, text)
     if match is None:
         raise UnknownRoom(
@@ -157,10 +183,12 @@ def lookup_room(text: str) -> tuple[str, str]:
     return match
 
 
-def power_state(text: object) -> bool | None:
-    """True for "on", False for "off", None for anything else."""
-    state = str(text or "").strip().lower()
-    return {"on": True, "off": False}.get(state)
+def required_power_state(text: object) -> bool:
+    """True for "on", False for "off"; InputError for anything else."""
+    on = {"on": True, "off": False}.get(str(text or "").strip().lower())
+    if on is None:
+        raise InputError("state must be on or off.")
+    return on
 
 
 def set_room_power(group_id: str, on: bool) -> Any:

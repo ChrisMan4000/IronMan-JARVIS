@@ -1,6 +1,6 @@
 """Hue tool: switch ONE Philips Hue room on or off right away, then read the state back.
 
-This is the direct path the model and the HUD /hue route use.
+Used by the combined hue tool (hue_control) and the HUD /hue route.
 Room matching rules live in hue_bridge.find_room.
 """
 
@@ -10,14 +10,11 @@ from typing import Any
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
-from openjarvis.tools import tool_reply
-from openjarvis.tools import hue_bridge
+from openjarvis.tools import hue_bridge, tool_reply
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 
 TOOL_NAME = "hue_set"
-
-
-_fail = tool_reply.failure_for(TOOL_NAME)
+_reply = tool_reply.reply_for(TOOL_NAME)
 
 
 @ToolRegistry.register(TOOL_NAME)
@@ -46,18 +43,12 @@ class HueSetTool(BaseTool):
             category="smart-home",
         )
 
+    @tool_reply.errors_as_replies(TOOL_NAME, "Hue set error", hue_bridge.KNOWN_ERRORS)
     def execute(self, **params: Any) -> ToolResult:
-        hue_bridge.log_call(TOOL_NAME, params)
-        room = str(params.get("room", "")).strip()
-        want_on = hue_bridge.power_state(params.get("state"))
-        if want_on is None:
-            return _fail("state must be on or off.")
-        try:
-            gid, name = hue_bridge.lookup_room(room)
-            reply = hue_bridge.set_room_power(gid, want_on)
-            text, ok = hue_bridge.read_back_report(gid, name, want_on, reply)
-            return ToolResult(tool_name=TOOL_NAME, content=text, success=ok)
-        except hue_bridge.UnknownRoom as e:
-            return _fail(str(e))
-        except Exception as e:  # any bridge/network problem becomes a short tool reply
-            return _fail("Hue set error: %s" % hue_bridge.error_text(e))
+        want_on = hue_bridge.required_power_state(params.get("state"))
+        spoken = str(params.get("room", "")).strip()
+        gid, name = hue_bridge.match_room(hue_bridge.request("/groups"), spoken)
+        answer = hue_bridge.set_room_power(gid, want_on)
+        hue_bridge.log_change(TOOL_NAME, params)
+        text, ok = hue_bridge.read_back_report(gid, name, want_on, answer)
+        return _reply(text, ok)

@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "types": [],
+    "target": "es2023",
+    "lib": ["es2023", "dom", "dom.iterable"]
+  },
+  "files": ["window-names.d.ts"],
+  "include": ["../../frontend/public/hud-*.js"],
+  "exclude": ["../../frontend/public/hud-local.js", "../../frontend/public/hud-emotion.js", "../../frontend/public/hud-home.js"]
+}

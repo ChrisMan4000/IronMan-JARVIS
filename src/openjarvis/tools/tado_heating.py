@@ -28,12 +28,14 @@ except ImportError:
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
-from openjarvis.tools import device_log
+from openjarvis.tools import device_log, jarvis_home, tool_reply
 from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.tools.tool_reply import InputError
 
 TOOL_NAME = "tado_heating"
-TOKEN_FILE = os.path.join(os.path.expanduser("~"), ".openjarvis", "tado-token.json")
-LOG_FILE = os.path.join(os.path.expanduser("~"), ".openjarvis", "tado-set-log.txt")
+_reply = tool_reply.reply_for(TOOL_NAME)
+TOKEN_FILE = jarvis_home.path("tado-token.json")
+LOG_FILE = jarvis_home.path("tado-set-log.txt")
 MIN_TEMP = 5.0  # lowest allowed target (deg C)
 MAX_TEMP = 25.0  # highest allowed target (deg C)
 BOOST_TEMP = 25.0
@@ -43,6 +45,10 @@ READ_BACK_TRIES = 3  # Tado's cloud often needs a few seconds to show a change
 TADO_READ_BACK_DELAY = 2.0  # seconds between read-back tries
 ZONE_FILLER = re.compile(r"\b(the|heating|radiators?|thermostats?|valves?)\b")
 CHANGE_ACTIONS = ("set", "boost", "off", "resume")
+ACTIONS = ("status", *CHANGE_ACTIONS)
+NOT_LOGGED_IN = (
+    "Tado is not logged in yet. Run: uv run --no-sync python tools\\tado_login.py"
+)
 
 
 def _valid_temp(t: object) -> bool:
@@ -76,7 +82,7 @@ def open_tado_api() -> Any:
     if not os.path.exists(TOKEN_FILE):  # PyTado itself would only fail later, unclearly
         raise FileNotFoundError(TOKEN_FILE)
     _quiet_pytado_loggers()  # PyTado's loggers exist once its modules are imported
-    return Tado(token_file_path=TOKEN_FILE)  # passes calls on to the logged-in API
+    return Tado(token_file_path=str(TOKEN_FILE))  # passes calls on to the logged-in API
 
 
 def zone_id(zone: Any) -> int:
@@ -84,19 +90,19 @@ def zone_id(zone: Any) -> int:
     return zone._id
 
 
-def find_zone(zones: list[Any], text: object) -> tuple[Any | None, str]:
-    """Zone by spoken name (exact, else unique partial): (zone, "") or (None, why)."""
+def find_zone(zones: list[Any], text: object) -> Any:
+    """Zone by spoken name: exact, else a unique partial name; else InputError."""
     wanted = " ".join(ZONE_FILLER.sub(" ", str(text or "").lower().strip()).split())
     names = ", ".join(z.name for z in zones)
     exact = [z for z in zones if z.name.lower() == wanted]
     if len(exact) == 1:
-        return exact[0], ""
+        return exact[0]
     if len(exact) > 1:
-        return None, "Several zones share that name. Zones: " + names
+        raise InputError("Several zones share that name. Zones: " + names)
     partial = [z for z in zones if wanted and wanted in z.name.lower()]
     if len(partial) == 1:
-        return partial[0], ""
-    return None, "No such zone. Zones: " + names
+        return partial[0]
+    raise InputError("No such zone. Zones: " + names)
 
 
 def describe_zone(z: Any) -> str:
@@ -117,22 +123,16 @@ def describe_zone(z: Any) -> str:
     return text
 
 
-def _result(text: str, ok: bool = True) -> ToolResult:
-    return ToolResult(tool_name=TOOL_NAME, content=text, success=ok)
-
-
-class InputError(ValueError):
-    """The request cannot be sent as given; the message goes back to the user."""
-
-
-def _temperature(raw: object, default: float | None = None) -> float:
+def _temperature(raw: Any, default: float | None = None) -> float:
     """A valid target temperature; InputError explains what is wrong."""
+    if raw in (None, ""):
+        raw = default
+    if raw is None:
+        raise InputError("Temperature missing.")
     try:
-        temp = float(raw if raw not in (None, "") else default)  # type: ignore[arg-type]
+        temp = float(raw)
     except (TypeError, ValueError):
-        raise InputError(
-            "Temperature missing." if default is None else "Bad temperature or minutes."
-        ) from None
+        raise InputError("Temperature must be a number.") from None
     if not _valid_temp(temp):
         raise InputError(
             "Temperature must be between %s and %s C." % (MIN_TEMP, MAX_TEMP)
@@ -147,6 +147,7 @@ def matches(action: str, zone: Any, temp: float | None) -> bool:
         return (
             bool(zone.overlay_active)
             and target is not None
+            and temp is not None
             and abs(float(target) - temp) < 0.1
         )
     if action == "off":
@@ -172,10 +173,7 @@ class TadoHeatingTool(BaseTool):
             parameters={
                 "type": "object",
                 "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["status", "set", "boost", "off", "resume"],
-                    },
+                    "action": {"type": "string", "enum": list(ACTIONS)},
                     "room": {"type": "string"},
                     "temperature": {"type": "number"},
                     "minutes": {"type": "integer"},
@@ -201,7 +199,7 @@ class TadoHeatingTool(BaseTool):
             try:
                 mins = int(params.get("minutes") or BOOST_MIN)
             except (TypeError, ValueError):
-                raise InputError("Bad temperature or minutes.") from None
+                raise InputError("Minutes must be a number.") from None
             if not BOOST_RANGE[0] <= mins <= BOOST_RANGE[1]:
                 raise InputError("Minutes must be between %s and %s." % BOOST_RANGE)
             api.set_zone_overlay(
@@ -214,45 +212,31 @@ class TadoHeatingTool(BaseTool):
         api.reset_zone_overlay(zid)
         return "back to schedule", None
 
+    @tool_reply.errors_as_replies(
+        TOOL_NAME, "Tado error", {FileNotFoundError: NOT_LOGGED_IN}
+    )
     def execute(self, **params: Any) -> ToolResult:
         action = str(params.get("action", "")).lower().strip()
-        try:
-            api = open_tado_api()
-            zones = api.get_zones()
-            if action == "status":  # read-only
-                return _result("\n".join(describe_zone(z) for z in zones))
-            if action not in CHANGE_ACTIONS:
-                return _result(
-                    "Unknown action. Use status, set, boost, off or resume.", False
-                )
-            zone, why = find_zone(zones, params.get("room"))
-            if zone is None:
-                return _result(why, False)
-            zid = zone_id(zone)
-            sent, temp = self._send(api, action, zid, params)
-            device_log.append_change(
-                LOG_FILE, "%s | %s | %s" % (action, zone.name, sent)
-            )
-            for _ in range(READ_BACK_TRIES):
-                time.sleep(TADO_READ_BACK_DELAY)
-                now = next(z for z in api.get_zones() if zone_id(z) == zid)
-                ok = matches(action, now, temp)
-                if ok:
-                    break
-            text = "Sent: %s %s. Read back from Tado: %s. Verified: %s" % (
-                zone.name,
-                sent,
-                describe_zone(now),
-                "YES" if ok else "NO (Tado may need a few more seconds)",
-            )
-            return _result(text, ok)
-        except InputError as e:
-            return _result(str(e), False)
-        except FileNotFoundError:
-            return _result(
-                "Tado is not logged in yet. Run: uv run --no-sync python"
-                " tools\\tado_login.py",
-                False,
-            )
-        except Exception as e:  # PyTado and network errors become a short tool reply
-            return _result("Tado error: %s" % type(e).__name__, False)
+        api = open_tado_api()
+        zones = api.get_zones()
+        if action == "status":  # read-only
+            return _reply("\n".join(describe_zone(z) for z in zones))
+        if action not in CHANGE_ACTIONS:
+            raise InputError("Unknown action. Use %s." % tool_reply.one_of(ACTIONS))
+        zone = find_zone(zones, params.get("room"))
+        zid = zone_id(zone)
+        sent, temp = self._send(api, action, zid, params)
+        device_log.append_change(LOG_FILE, "%s | %s | %s" % (action, zone.name, sent))
+        for _ in range(READ_BACK_TRIES):
+            time.sleep(TADO_READ_BACK_DELAY)
+            now = next(z for z in api.get_zones() if zone_id(z) == zid)
+            ok = matches(action, now, temp)
+            if ok:
+                break
+        text = "Sent: %s %s. Read back from Tado: %s. Verified: %s" % (
+            zone.name,
+            sent,
+            describe_zone(now),
+            "YES" if ok else "NO (Tado may need a few more seconds)",
+        )
+        return _reply(text, ok)

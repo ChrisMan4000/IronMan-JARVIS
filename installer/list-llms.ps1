@@ -11,6 +11,6 @@ $inv = [Globalization.CultureInfo]::InvariantCulture
 $hw = Get-HardwareInfo
 $lines = @('REC|{0}|{1}|{2}' -f (Get-RecommendedModelTier $hw.Vram).Tier, $hw.Vram, $hw.Ram)
 foreach ($t in $JarvisModelTiers) { $lines += 'TIER|{0}|{1}|{2}|{3}|{4}' -f $t.Tier, $t.Id, $t.Key, $t.Gb.ToString($inv), $t.Note }
-foreach ($m in (Get-LlmModel (Get-LmsCommand))) { $lines += 'MODEL|{0}|{1}' -f $m.modelKey, ([math]::Round($m.sizeBytes / 1GB, 1)).ToString($inv) }
+foreach ($m in (Get-DownloadedModelOrNone (Get-LmsCommand))) { $lines += 'MODEL|{0}|{1}' -f $m.modelKey, ([math]::Round($m.sizeBytes / 1GB, 1)).ToString($inv) }
 [System.IO.File]::WriteAllLines($Out, [string[]]$lines)
 exit 0

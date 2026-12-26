@@ -1,67 +1,85 @@
 """Smart Home fold-out in the HUD settings (helper route /smarthome).
 
 /smarthome?action=status                      -> one card per device
-/smarthome?action=set&device=hue|sonos&ip=..  -> save the address (user settings of Windows)
+/smarthome?action=set&device=hue|sonos&ip=..  -> save the address (Windows settings)
 /smarthome?action=test&device=hue|sonos       -> try to reach the device
-/smarthome?action=run&device=<id>&do=<name>   -> a device action from an optional extra module
+/smarthome?action=run&device=<id>&do=<name>   -> an action of an extra card
 /smarthome?action=other_add&name=..&address=..&does=..
 /smarthome?action=other_del&name=..
 
-Passwords, tokens and keys are never read out or sent to the HUD. Only HUD requests are
-accepted (need_trusted). An optional private module can add cards through EXTRA.
+Passwords, tokens and keys are never read out or sent to the HUD. Only HUD requests
+are accepted (trusted_tool_route). An optional private module can add cards: see EXTRA.
 """
 
 from __future__ import annotations
 
-import ipaddress
-import json
+import logging
 import os
-import re
 import socket
-import subprocess
-import sys
 from collections.abc import Callable
-from pathlib import Path
-from typing import Any
+from typing import Literal, NamedTuple, NotRequired, TypedDict
 
-from helper_http import Handler, need_trusted, query, send
+import helper_other_devices as other_devices
+from helper_http import Reply, trusted_tool_route
+from helper_windows import CAN_SAVE_VARIABLES, open_window, write_user_variable
 
-try:  # Windows only: the user's saved environment variables
-    import winreg
-except ImportError:
-    winreg = None
+from openjarvis.tools import hue_bridge, jarvis_home, oxxify_vent, tado_heating
+from openjarvis.tools.user_env import is_private_ip, user_env
 
-REPO = Path(__file__).resolve().parents[1]
-HOME = Path.home() / ".openjarvis"
-OTHER = HOME / "other-devices.json"
-ENV = {"hue": "HUE_BRIDGE_IP", "sonos": "SONOS_IP"}
-PORT = {"hue": 80, "sonos": 1400}
-NAME_OK = re.compile(r"^[\w .\-]{1,40}$")
-HOST_OK = re.compile(r"^[A-Za-z0-9.\-:]{1,80}$")
-
-# id -> {"status": fn() -> card dict, "run": fn(action) -> {"ok":..,"text":..}}
-EXTRA: dict[str, dict[str, Callable[..., Any]]] = {}
+logger = logging.getLogger(__name__)
 
 
-def _env(name: str) -> str:
-    val = os.environ.get(name, "").strip()
-    if val or winreg is None:
-        return val
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
-            return str(winreg.QueryValueEx(key, name)[0]).strip()
-    except OSError:
-        return ""
+class NetworkDevice(NamedTuple):
+    """A device whose address can be typed into the HUD."""
+
+    variable: str  # the user environment variable that holds the address
+    port: int  # a port the device always answers on
 
 
-def _private_ip(text: str) -> bool:
-    try:
-        return ipaddress.ip_address(text).is_private
-    except ValueError:
-        return False
+NETWORK_DEVICES = {
+    "hue": NetworkDevice("HUE_BRIDGE_IP", 80),
+    "sonos": NetworkDevice("SONOS_IP", 1400),
+}
+OXXIFY_IP_FILE = jarvis_home.path("oxxify-ip.txt")  # written by install-jarvis.ps1
 
 
-def _reach(host: str, port: int) -> bool:
+CardState = Literal["ok", "warn", "off"]
+
+
+class CardAction(TypedDict):
+    """One button of a card."""
+
+    id: str
+    label: str
+
+
+class CardStatus(TypedDict):
+    """One card as the HUD draws it."""
+
+    id: str
+    label: str
+    state: CardState
+    detail: str
+    ip: NotRequired[str]
+    editable: NotRequired[bool]  # the address can be typed into the HUD
+    test: NotRequired[bool]  # has a TEST button
+    actions: NotRequired[list[CardAction]]
+    hint: NotRequired[str]
+
+
+class DeviceCard(TypedDict):
+    """One device in the settings: how its card looks, and what its buttons do."""
+
+    status: Callable[[], CardStatus]
+    run: NotRequired[Callable[[str], Reply]]  # action name -> answer
+
+
+# Cards of the optional private module; its routes() fills this in at start.
+EXTRA: dict[str, DeviceCard] = {}
+
+
+# ------------------------------------------------------------------------- addresses
+def is_reachable(host: str, port: int) -> bool:
     try:
         with socket.create_connection((host, port), timeout=1.5):
             return True
@@ -69,168 +87,201 @@ def _reach(host: str, port: int) -> bool:
         return False
 
 
-def _save_ip(device: str, ip: str) -> dict:
-    if device not in ENV:
+def save_address(device_id: str, ip: str) -> Reply:
+    device = NETWORK_DEVICES.get(device_id)
+    if device is None:
         return {"ok": False, "text": "this device has no address to save here"}
-    if ip and not _private_ip(ip):
-        return {"ok": False, "text": "needs a private home-network address, e.g. 192.168.1.20"}
-    name = ENV[device]
-    if winreg is None:
+    if ip and not is_private_ip(ip):
+        return {
+            "ok": False,
+            "text": "needs a private home-network address, e.g. 192.168.1.20",
+        }
+    if not CAN_SAVE_VARIABLES:
         return {"ok": False, "text": "saving needs Windows"}
+    before = user_env(device.variable)
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
-            if ip:
-                winreg.SetValueEx(key, name, 0, winreg.REG_SZ, ip)
-            else:
-                try:
-                    winreg.DeleteValue(key, name)
-                except OSError:
-                    pass
+        write_user_variable(device.variable, ip)
     except OSError as exc:
+        logger.warning("%s not saved: %s", device.variable, exc)
         return {"ok": False, "text": "could not save: %s" % type(exc).__name__}
     if ip:
-        os.environ[name] = ip
+        os.environ[device.variable] = ip
     else:
-        os.environ.pop(name, None)
-    return {"ok": True, "text": "SAVED. Hue works at once; restart Jarvis for Sonos." if device == "sonos" else "SAVED."}
+        os.environ.pop(device.variable, None)
+    if before and before != ip:
+        # The Jarvis server still has the address it was started with.
+        return {"ok": True, "text": "SAVED. Restart Jarvis to replace the old address."}
+    return {"ok": True, "text": "SAVED."}
 
 
-def open_window(script: str, *args: str) -> dict:
-    """Run tools/<script> in its own PowerShell window on this PC. For setups that ask for
-    a password: it is typed only there, never in the HUD. Callers pass fixed names only."""
-    if os.name != "nt":
-        return {"ok": False, "text": "this setup needs Windows"}
-    parts = [sys.executable, str(REPO / "tools" / script), *args]
-    command = "& " + " ".join("'" + p.replace("'", "''") + "'" for p in parts)
-    show = subprocess.STARTUPINFO()
-    show.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    show.wShowWindow = 1  # the helper itself runs hidden, this window must not
-    subprocess.Popen(  # noqa: S603 - fixed local script, HUD requests only
-        ["powershell.exe", "-NoProfile", "-NoExit", "-Command", command],
-        cwd=REPO, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=show, close_fds=True,
-    )
-    return {"ok": True, "keep": True, "text": "A WINDOW OPENED ON THE PC. FINISH THERE, THEN OPEN THIS MENU AGAIN."}
-
-
-def _hue() -> dict:
-    ip = _env("HUE_BRIDGE_IP")
-    key = (HOME / "hue-key.txt").is_file()
+# ------------------------------------------------------------------------------- cards
+def hue_card() -> CardStatus:
+    ip = user_env("HUE_BRIDGE_IP")
+    state: CardState
     if not ip:
         state, detail = "off", "No bridge address yet"
-    elif not key:
-        state, detail = "warn", "Address set, not paired yet (press the bridge button, run Hue setup)"
+    elif not hue_bridge.KEY_FILE.is_file():
+        state = "warn"
+        detail = "Address set, not paired yet (press the bridge button, run Hue setup)"
     else:
         state, detail = "ok", "Paired"
-    return {"id": "hue", "label": "PHILIPS HUE", "state": state, "detail": detail,
-            "ip": ip, "editable": True, "test": True,
-            "hint": "Bridge address: Hue app > Settings > Bridges, or your router list."}
+    return {
+        "id": "hue",
+        "label": "PHILIPS HUE",
+        "state": state,
+        "detail": detail,
+        "ip": ip,
+        "editable": True,
+        "test": True,
+        "hint": "Bridge address: Hue app > Settings > Bridges, or your router list.",
+    }
 
 
-def _sonos() -> dict:
-    ip = _env("SONOS_IP")
-    return {"id": "sonos", "label": "SONOS", "state": "ok" if ip else "off",
-            "detail": "Controlled directly in your home network, no login" if ip else "No speaker address yet",
-            "ip": ip, "editable": True, "test": True,
-            "hint": "Voice commands never set the volume above 80. Restart Jarvis after changing the address."}
+def sonos_card() -> CardStatus:
+    ip = user_env("SONOS_IP")
+    return {
+        "id": "sonos",
+        "label": "SONOS",
+        "state": "ok" if ip else "off",
+        "detail": "Controlled directly in your home network, no login"
+        if ip
+        else "No speaker address yet",
+        "ip": ip,
+        "editable": True,
+        "test": True,
+        "hint": "Voice commands never set the volume above 80."
+        " Restart Jarvis after changing the address.",
+    }
 
 
-def _oxxify() -> dict:
-    ip = ""
+def address_from_installer() -> str:
+    """The unit's address the installer found, for a unit without its password yet."""
     try:
-        ip = (HOME / "oxxify-ip.txt").read_text("utf-8").strip()
-    except OSError:
-        pass
-    cfg = (HOME / "oxxify.json").is_file()
-    if cfg:
-        try:
-            data = json.loads((HOME / "oxxify.json").read_text("utf-8"))
-            ip = str(data.get("address") or data.get("ip") or data.get("host") or ip)
-        except (OSError, ValueError):
-            pass
-    state = "ok" if cfg else ("warn" if ip else "off")
-    detail = "Set up" if cfg else ("Address known, password step missing" if ip else "Not set up")
-    return {"id": "oxxify", "label": "OXXIFY VENTILATION", "state": state, "detail": detail,
-            "ip": ip, "editable": False, "test": False, "actions": [{"id": "setup", "label": "SET UP"}],
-            "hint": "SET UP finds the unit and asks for its password in a window on the PC."}
+        return OXXIFY_IP_FILE.read_text("utf-8").strip()
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError) as exc:
+        logger.warning("%s cannot be read: %s", OXXIFY_IP_FILE, exc)
+        return ""
 
 
-def _tado() -> dict:
-    ok = (HOME / "tado-token.json").is_file()
-    return {"id": "tado", "label": "TADO HEATING", "state": "ok" if ok else "off",
-            "detail": "Logged in" if ok else "Not logged in", "actions": [{"id": "tado_login", "label": "NEW LOGIN CODE"}],
-            "hint": "Opens Tado in a new tab: sign in, then approve within 5 minutes. Tado allows 1000 requests a day, Jarvis reads every 15 minutes."}
-
-
-def _others() -> list[dict]:
+def oxxify_card() -> CardStatus:
+    state: CardState
     try:
-        data = json.loads(OTHER.read_text("utf-8-sig"))
-    except (OSError, ValueError):
-        return []
-    if isinstance(data, dict):
-        data = [data]
-    return [{"name": str(d.get("name", ""))[:40], "address": str(d.get("address", ""))[:80], "does": str(d.get("does", ""))[:120]}
-            for d in data if isinstance(d, dict) and d.get("name")]
+        ip = oxxify_vent.load_cfg()["ip"]
+        state, detail = "ok", "Set up"
+    except FileNotFoundError:
+        ip = address_from_installer()
+        state = "warn" if ip else "off"
+        detail = "Address known, password step missing" if ip else "Not set up"
+    except (OSError, ValueError) as exc:
+        logger.warning("%s cannot be read: %s", oxxify_vent.CFG_FILE, exc)
+        ip = address_from_installer()
+        state, detail = "warn", "Settings file damaged, set it up again"
+    return {
+        "id": "oxxify",
+        "label": "OXXIFY VENTILATION",
+        "state": state,
+        "detail": detail,
+        "ip": ip,
+        "editable": False,
+        "test": False,
+        "actions": [{"id": "setup", "label": "SET UP"}],
+        "hint": "SET UP finds the unit and asks for its password"
+        " in a window on the PC.",
+    }
 
 
-def _write_others(items: list[dict]) -> None:
-    HOME.mkdir(parents=True, exist_ok=True)
-    tmp = OTHER.with_suffix(".tmp")
-    tmp.write_text(json.dumps(items, indent=2) + "\n", "utf-8")
-    tmp.replace(OTHER)
+def run_oxxify(action: str) -> Reply:
+    if action != "setup":
+        return {"ok": False, "text": "unknown action"}
+    return open_window("oxxify.py", "setup")
 
 
-def _status() -> dict:
-    cards = [_hue(), _tado(), _sonos(), _oxxify()]
-    for dev_id, mod in EXTRA.items():
-        try:
-            cards.append(mod["status"]())
-        except Exception as exc:  # one broken card must not hide the others
-            cards.append({"id": dev_id, "label": dev_id.upper(), "state": "warn", "detail": "error: %s" % type(exc).__name__})
-    return {"ok": True, "devices": cards, "others": _others()}
+def tado_card() -> CardStatus:
+    logged_in = tado_heating.TOKEN_FILE.is_file()
+    return {
+        "id": "tado",
+        "label": "TADO HEATING",
+        "state": "ok" if logged_in else "off",
+        "detail": "Logged in" if logged_in else "Not logged in",
+        "actions": [{"id": "tado_login", "label": "NEW LOGIN CODE"}],
+        "hint": "Opens Tado in a new tab: sign in, then approve within 5 minutes."
+        " Tado allows 1000 requests a day, Jarvis reads every 15 minutes.",
+    }
 
 
-def _test(device: str) -> dict:
-    if device not in PORT:
+BUILT_IN: dict[str, DeviceCard] = {
+    "hue": {"status": hue_card},
+    "tado": {"status": tado_card},
+    "sonos": {"status": sonos_card},
+    "oxxify": {"status": oxxify_card, "run": run_oxxify},
+}
+
+
+def card_of(card_id: str, status: Callable[[], CardStatus]) -> CardStatus:
+    """One card; a broken one must not hide the others."""
+    try:
+        return status()
+    except Exception as exc:
+        logger.exception("smart home card %s failed", card_id)
+        return {
+            "id": card_id,
+            "label": card_id.upper(),
+            "state": "warn",
+            "detail": "error: %s" % type(exc).__name__,
+        }
+
+
+# ----------------------------------------------------------------- actions of the route
+def status(_q: dict[str, str]) -> Reply:
+    devices = {**BUILT_IN, **EXTRA}
+    cards = [card_of(card_id, device["status"]) for card_id, device in devices.items()]
+    try:
+        others = other_devices.read_others()
+    except (OSError, ValueError) as exc:  # the device cards still have to show
+        logger.warning("%s cannot be read: %s", other_devices.OTHERS_FILE, exc)
+        others = []
+    return {"ok": True, "devices": cards, "others": others}
+
+
+def set_address(q: dict[str, str]) -> Reply:
+    return save_address(q.get("device", "")[:12], q.get("ip", "").strip()[:45])
+
+
+def check_device(q: dict[str, str]) -> Reply:
+    device = NETWORK_DEVICES.get(q.get("device", "")[:12])
+    if device is None:
         return {"ok": False, "text": "no test for this device"}
-    ip = _env(ENV[device])
+    ip = user_env(device.variable)
     if not ip:
         return {"ok": False, "text": "NO ADDRESS SET"}
-    return {"ok": True, "text": "REACHABLE" if _reach(ip, PORT[device]) else "NOT REACHABLE (off, or wrong address?)"}
+    if is_reachable(ip, device.port):
+        return {"ok": True, "text": "REACHABLE"}
+    return {"ok": True, "text": "NOT REACHABLE (off, or wrong address?)"}
 
 
-def _handle(q: dict[str, str]) -> dict:
-    act, dev = q.get("action", ""), q.get("device", "")[:12]
-    if act == "status":
-        return _status()
-    if act == "set":
-        return _save_ip(dev, q.get("ip", "").strip()[:45])
-    if act == "test":
-        return _test(dev)
-    if act == "run":
-        if dev == "oxxify" and q.get("do") == "setup":
-            return open_window("oxxify.py", "setup")
-        mod = EXTRA.get(dev)
-        return mod["run"](q.get("do", "")[:12]) if mod and "run" in mod else {"ok": False, "text": "unknown action"}
-    if act == "other_add":
-        name, addr, does = q.get("name", "").strip(), q.get("address", "").strip(), q.get("does", "").strip()[:120]
-        if not NAME_OK.match(name) or (addr and not HOST_OK.match(addr)):
-            return {"ok": False, "text": "name 1-40 letters, address like 192.168.1.40 or host name"}
-        items = [d for d in _others() if d["name"] != name] + [{"name": name, "address": addr, "does": does}]
-        _write_others(items)
-        return {"ok": True, "text": "SAVED"}
-    if act == "other_del":
-        name = q.get("name", "")
-        _write_others([d for d in _others() if d["name"] != name])
-        return {"ok": True, "text": "REMOVED"}
-    return {"ok": False, "text": "refused: unknown action"}
+def run_device_action(q: dict[str, str]) -> Reply:
+    device = {**BUILT_IN, **EXTRA}.get(q.get("device", "")[:12])
+    run = device.get("run") if device else None
+    if run is None:
+        return {"ok": False, "text": "unknown action"}
+    return run(q.get("do", "")[:12])
 
 
-def serve_smarthome(h: Handler) -> None:
-    """HUD-only. Never shows a stack trace."""
-    if not need_trusted(h):
-        return
-    try:
-        reply = _handle(query(h))
-    except Exception as exc:
-        reply = {"ok": False, "text": "smart home error: %s" % type(exc).__name__}
-    send(h, 200, reply)
+ACTIONS: dict[str, Callable[[dict[str, str]], Reply]] = {
+    "status": status,
+    "set": set_address,
+    "test": check_device,
+    "run": run_device_action,
+    "other_add": other_devices.add_other,
+    "other_del": other_devices.remove_other,
+}
+
+
+def smarthome_reply(q: dict[str, str]) -> Reply:
+    action = ACTIONS.get(q.get("action", ""))
+    return action(q) if action else {"ok": False, "text": "refused: unknown action"}
+
+
+serve_smarthome = trusted_tool_route("smart home", smarthome_reply)
