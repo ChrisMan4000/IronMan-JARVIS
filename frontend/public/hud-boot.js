@@ -31,7 +31,6 @@
   const FREEZE_FRAMES = 6;         // frames the HUD draws its panels without texts before its canvas is copied
   const TRAIL_DELAYS = [0.1, 0.05];
   const DECODE_SECONDS = 0.9;      // how long a text takes to turn from random characters into itself
-  const FONT = 'px Consolas,monospace';
   const COLOR = {
     cyan: '#19d3ff', orange: '#ff9a3d', dim: 'rgba(150,215,235,0.6)', blue: '#2b9bff', red: '#ff4d4d',
   };
@@ -247,7 +246,7 @@
       const [x, y, scale] = project([label.x, label.y]);
       ctx.globalAlpha = alpha * (0.2 + 0.8 * fill);
       ctx.fillStyle = label.color || piece.color;
-      ctx.font = Math.max(4, label.size * scale) + FONT;
+      ctx.font = JarvisHud.textFont(Math.max(4, label.size * scale));
       ctx.textAlign = 'center';
       ctx.save();
       ctx.translate(x, y);
@@ -298,16 +297,16 @@
   function drawTitle(alpha) {
     const y = H * 0.04;
     ctx.globalAlpha = alpha;
-    ctx.font = (36 * u) + FONT;
+    ctx.font = JarvisHud.titleFont(36 * u);
     ctx.textAlign = 'center';
     ctx.fillStyle = COLOR.orange;
     ctx.shadowColor = COLOR.orange;
     ctx.shadowBlur = 14 * u;
-    ctx.fillText('J . A . R . V . I . S .', CX, y);
+    ctx.fillText('J   .   A   .   R   .   V   .   I   .   S   .', CX, y);
     ctx.shadowBlur = 0;
     drawTitleMeaning(CX, y + 47 * u, ctx);
     ctx.textAlign = 'center';
-    ctx.font = (9 * u) + FONT;
+    ctx.font = JarvisHud.textFont(9 * u);
     ctx.fillStyle = 'rgba(180,230,255,.6)';
     ctx.fillText(HUD_CREDIT, CX, y + 59 * u);
     ctx.globalAlpha = 1;
@@ -364,7 +363,7 @@
   /** @param {number} t */
   function drawStatusLines(t) {
     const size = Math.round(14 * u);
-    ctx.font = size + FONT;
+    ctx.font = JarvisHud.textFont(size);
     ctx.textAlign = 'center';
     ctx.fillStyle = COLOR.cyan;
     status.forEach((line, i) => {
@@ -559,7 +558,7 @@
       const text = isClock ? new Date().toLocaleTimeString('en-GB') : rec.text;
       ctx.globalAlpha = Math.min(1, (t - start) * 3) * (rec.alpha ?? 1);
       ctx.fillStyle = rec.color;
-      ctx.font = rec.size + FONT;
+      ctx.font = rec.font;
       ctx.textAlign = rec.align;
       ctx.fillText(scramble(text, t, start, DECODE_SECONDS), rec.x, rec.y);
     });

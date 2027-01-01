@@ -165,7 +165,7 @@ const panelFrame = (() => {
       ctx.fillRect(x, height - 12, bar, 6);
       x += bar + 1 + randomInt(2);
     }
-    ctx.font = '7px Consolas';
+    ctx.font = JarvisHud.textFont(7);
     ctx.fillStyle = tint(0.4);
     ctx.fillText('AOI-' + (1000 + randomInt(9000)) + ' // CFG', left, height - 16);
   }

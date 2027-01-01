@@ -8,14 +8,35 @@
 <link rel="apple-touch-icon" href="jarvis-icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="jarvis-icon-192.png">
 <link rel="manifest" href="hud.webmanifest" crossorigin="use-credentials">
+<link rel="preload" href="fonts/IBMPlexMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/SairaCondensed-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+  /* IBM Plex Mono, scaled to the letter width of Consolas (0.55 em instead of 0.6), so every text keeps its place */
+  @font-face {
+    font-family: 'HUD Mono';
+    font-weight: 400;
+    size-adjust: 91.634%;
+    src: url(fonts/IBMPlexMono-Regular.woff2) format('woff2');
+  }
+  @font-face {
+    font-family: 'HUD Mono';
+    font-weight: 700;
+    size-adjust: 91.634%;
+    src: url(fonts/IBMPlexMono-Bold.woff2) format('woff2');
+  }
+  /* titles */
+  @font-face {
+    font-family: 'Saira Condensed';
+    font-weight: 600;
+    src: url(fonts/SairaCondensed-SemiBold.woff2) format('woff2');
+  }
   html,
   body {
     margin: 0;
     height: 100%;
     background: #02060b;
     overflow: hidden;
-    font-family: Consolas, monospace;
+    font-family: 'HUD Mono', Consolas, monospace;
   }
   canvas {
     position: fixed;
@@ -90,7 +111,8 @@
     border: 1px solid rgba(25, 211, 255, 0.4);
     color: #fff;
     font:
-      1.4vh Consolas,
+      1.4vh 'HUD Mono',
+      Consolas,
       monospace;
     padding: 0.9vh 0.8vw;
     outline: none;
@@ -146,7 +168,8 @@
     display: none;
     color: #ff9a3d;
     font:
-      1.2vh Consolas,
+      1.2vh 'HUD Mono',
+      Consolas,
       monospace;
     cursor: pointer;
     border: 1px solid #ff9a3d;
@@ -367,7 +390,7 @@
   #mset button,
   #mset input,
   #mlist {
-    font-family: Consolas, monospace;
+    font-family: 'HUD Mono', Consolas, monospace;
   }
   #mname {
     position: fixed;
@@ -426,7 +449,7 @@
     color: #7fdcff;
     opacity: 0.8;
     white-space: nowrap;
-    font-family: Consolas, monospace;
+    font-family: 'HUD Mono', Consolas, monospace;
   }
   #mlist {
     position: fixed;
@@ -457,7 +480,7 @@
     z-index: 5;
     display: flex;
     gap: 1.2em;
-    font-family: Consolas, monospace;
+    font-family: 'HUD Mono', Consolas, monospace;
     color: #7fdcff;
     opacity: 0.9;
     white-space: nowrap;
@@ -491,7 +514,7 @@
     background: rgba(0, 16, 26, 0.85);
     border: 1px solid #ff9a3d;
     color: #7fdcff;
-    font-family: Consolas, monospace;
+    font-family: 'HUD Mono', Consolas, monospace;
   }
   #apvBox .apvT {
     color: #ff9a3d;
@@ -583,7 +606,8 @@
     border: 1px solid #8fe6b8;
     color: #7fdcff;
     font:
-      14px/1.5 Consolas,
+      14px/1.5 'HUD Mono',
+      Consolas,
       monospace;
     display: none;
   }

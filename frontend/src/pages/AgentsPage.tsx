@@ -1,3 +1,4 @@
+// Modified for the IronMan J.A.R.V.I.S. project (see NOTICE). Original: https://github.com/open-jarvis/OpenJarvis (Apache-2.0)
 import { useEffect, useState, useCallback, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -414,7 +415,7 @@ function ToolsPicker({
             className="tools-count"
             style={{
               fontFamily:
-                'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+                'var(--font-hud)',
               fontSize: 10.5,
               color: 'var(--color-text-tertiary)',
             }}
@@ -432,7 +433,7 @@ function ToolsPicker({
             className="transition-colors"
             style={{
               fontFamily:
-                'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+                'var(--font-hud)',
               fontSize: 10,
               color: 'var(--color-text-tertiary)',
               background: 'none',
@@ -490,7 +491,7 @@ function ToolsPicker({
                   className="flex items-center gap-1.5 mb-1.5"
                   style={{
                     fontFamily:
-                      'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+                      'var(--font-hud)',
                     fontSize: 9.5,
                     color: 'var(--color-text-tertiary)',
                     textTransform: 'uppercase',
@@ -523,7 +524,7 @@ function ToolsPicker({
                         className="tool-chip"
                         style={{
                           fontFamily:
-                            'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+                            'var(--font-hud)',
                           fontSize: 11,
                           lineHeight: 1.2,
                           padding: '3px 7px 3px 5px',
@@ -585,7 +586,7 @@ function ToolsPicker({
               borderTop: '1px solid var(--color-border)',
               background: 'var(--color-bg)',
               fontFamily:
-                'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+                'var(--font-hud)',
               fontSize: 10.5,
               color: 'var(--color-text-tertiary)',
               minHeight: 26,

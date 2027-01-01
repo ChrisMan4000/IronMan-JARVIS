@@ -1,7 +1,6 @@
 /* The phone layout (narrow upright screens): brain, title and state on their own canvas #pcv, full screen with the first tap,
    and the hint how to put the page on the Home Screen. */
 /* exported drawPhone, startPhonePage */
-const PHONE_FONT = 'px Consolas,monospace';
 const PHONE_POINTS = 120;
 const openedAsApp = Boolean(
   window.navigator.standalone || matchMedia('(display-mode: fullscreen),(display-mode: standalone)').matches,
@@ -197,10 +196,10 @@ function drawPhoneCloud(t, color, seconds, soundLevel) {
 function drawPhoneTitle(W, color, seconds) {
   const { c, topMargin } = phone;
   const title = 'J . A . R . V . I . S .';
-  c.font = 20 + PHONE_FONT;
+  c.font = JarvisHud.titleFont(20);
   const size = Math.min(22, (20 * (W - 172)) / c.measureText(title).width);
   const letters = Math.floor(title.length * clamp01((seconds - 0.9) / 0.9));
-  c.font = size + PHONE_FONT;
+  c.font = JarvisHud.titleFont(size);
   c.textAlign = 'left';
   c.textBaseline = 'middle';
   c.fillStyle = color;
@@ -220,7 +219,7 @@ function drawPhoneTitle(W, color, seconds) {
 function drawPhoneLabel(W, y, color, size, seconds) {
   const { c } = phone;
   const label = { idle: 'TAP BRAIN TO TALK', listening: 'LISTENING', thinking: 'THINKING', speaking: 'SPEAKING' };
-  c.font = Math.max(11, size * 0.55) + PHONE_FONT;
+  c.font = JarvisHud.textFont(Math.max(11, size * 0.55));
   c.textAlign = 'center';
   c.fillStyle = color;
   c.globalAlpha = 0.75 * easeOut((seconds - 2.5) / 0.6);

@@ -86,16 +86,16 @@ function tracePath(context, points, close = true) {
 
 /** y is the base line. During the boot capture the texts go to the boot animation (TextRecord in hud-shared.js).
  *  @param {string|number} text  @param {number} x  @param {number} y  @param {number} size  @param {string | CanvasGradient} color
- *  @param {CanvasTextAlign} [align] */
-function drawText(text, x, y, size, color, align = 'left') {
+ *  @param {CanvasTextAlign} [align]  @param {(size: number) => string} [fontOf]  JarvisHud.titleFont for titles */
+function drawText(text, x, y, size, color, align = 'left', fontOf = JarvisHud.textFont) {
   const { texts, active } = JarvisHud.bootHandOver;
   if (active) return;
   if (texts) {
     /** @type {TextRecord} */
-    const record = { text: String(text), x, y, size, color, align, alpha: g.globalAlpha };
+    const record = { text: String(text), x, y, size, color, align, alpha: g.globalAlpha, font: fontOf(size) };
     texts.set(Math.round(x) + ',' + Math.round(y), record);
   }
-  g.font = (compactLayout ? Math.max(10, size) : size) + 'px Consolas,monospace';
+  g.font = fontOf(compactLayout ? Math.max(10, size) : size);
   g.fillStyle = color;
   g.textAlign = align;
   g.fillText(String(text), x, y);
@@ -491,7 +491,7 @@ class BoxTexture {
  *  @param {number} x  @param {number} y  @param {number} w  @param {number} h  @param {string} title
  *  @param {string} [color]  @param {number} [alpha] */
 function drawBox(x, y, w, h, title, color = STATE_COLOR[voiceState], alpha = 1) {
-  g.font = Math.max(compactLayout ? 10 : 0, 15 * u) + 'px Consolas,monospace';
+  g.font = JarvisHud.titleFont(Math.max(compactLayout ? 10 : 0, 18 * u));
   const titleEnd = 38 * u + g.measureText(title).width;
   const longTitle = titleEnd > w - 118 * u ? '|' + title.length : '';
   const key = [Math.round(w), Math.round(h), color, u.toFixed(3)].join('|') + longTitle;
@@ -504,7 +504,7 @@ function drawBox(x, y, w, h, title, color = STATE_COLOR[voiceState], alpha = 1) 
   g.drawImage(boxCache[key], x - 14 * u, y - 14 * u);
   g.strokeStyle = color;
   g.lineWidth = 1.5 * u;
-  drawText(title, x + 28 * u, y + 24 * u, 15 * u, color);
+  drawText(title, x + 28 * u, y + 24 * u, 18 * u, color, 'left', JarvisHud.titleFont);
   line(x + 28 * u, y + 34 * u, x + w - 18 * u, y + 34 * u);
   g.globalAlpha = 1;
 }

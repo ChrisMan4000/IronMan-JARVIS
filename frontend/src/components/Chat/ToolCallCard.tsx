@@ -1,3 +1,4 @@
+// Modified for the IronMan J.A.R.V.I.S. project (see NOTICE). Original: https://github.com/open-jarvis/OpenJarvis (Apache-2.0)
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle } from 'lucide-react';
 import type { ToolCallInfo } from '../../types';
@@ -48,7 +49,7 @@ export function ToolCallCard({ toolCall }: Props) {
         border: '1px solid var(--color-border-subtle, var(--color-border))',
         background: 'var(--color-bg-tertiary, var(--color-bg-secondary))',
         fontFamily:
-          'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+          'var(--font-hud)',
       }}
     >
       <button

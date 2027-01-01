@@ -17,7 +17,7 @@ test('texts are recorded for the boot animation with the documented fields, and 
   bootHandOver.texts = new Map();
   page.run('drawText')('CPU', 10.4, 20, 13, '#fff');
   assert.deepEqual(plain([...bootHandOver.texts]),
-    [['10,20', { text: 'CPU', x: 10.4, y: 20, size: 13, color: '#fff', align: 'left', alpha: 1 }]]);
+    [['10,20', { text: 'CPU', x: 10.4, y: 20, size: 13, color: '#fff', align: 'left', alpha: 1, font: '13px "HUD Mono",Consolas,monospace' }]]);
   bootHandOver.active = true;
   page.run('drawText')('GPU', 1, 2, 13, '#fff');
   assert.equal(named('fillText').length, 1);
@@ -28,7 +28,7 @@ test('texts in the compact layout are at least 10 px high', () => {
   page.run('drawText')('small', 0, 0, 6, '#fff');
   page.run('compactLayout = true');
   page.run('drawText')('small', 0, 0, 6, '#fff');
-  assert.deepEqual(named('fillText').map((call) => call.font), ['6px Consolas,monospace', '10px Consolas,monospace']);
+  assert.deepEqual(named('fillText').map((call) => call.font), ['6px "HUD Mono",Consolas,monospace', '10px "HUD Mono",Consolas,monospace']);
 });
 
 test('a bar lights its share of 28 segments; a deviation bar grows from the middle', () => {

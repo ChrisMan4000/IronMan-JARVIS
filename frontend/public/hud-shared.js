@@ -92,7 +92,7 @@
  *   left and width: the inner panel; x, top, w, h: the map in it
  *
  * @typedef {{text: string, x: number, y: number, size: number, color: string | CanvasGradient, align: CanvasTextAlign,
- *   alpha: number}} TextRecord
+ *   alpha: number, font: string}} TextRecord
  *
  * @typedef {object} SoundSource  the sound that is heard now: an AnalyserNode, or the live engine's imitation of one
  * @property {number} frequencyBinCount  @property {number} fftSize
@@ -261,7 +261,20 @@ const JarvisHud = (function () {
     };
   }
 
+  /** The canvas font of all normal texts.
+   *  @param {number} size  in px  @param {string} [weight]  '' or 'bold ' */
+  function textFont(size, weight = '') {
+    return weight + size + 'px "HUD Mono",Consolas,monospace';
+  }
+
+  /** The canvas font of the titles.
+   *  @param {number} size  in px */
+  function titleFont(size) {
+    return '600 ' + size + 'px "Saira Condensed","HUD Mono",Consolas,monospace';
+  }
+
   return {
+    textFont, titleFont,
     layout, panels, wings, mapArea, isPhone, overGateway, helperUrl, wakeUrl, voiceUrl, helperAnswer, helperJson,
     routeDirectRequests, readStorage, writeStorage, newElement, addStyleSheet, confirmClick,
     /** @type {{texts: ?Map<string, TextRecord>, active: boolean, mapDots: ?number[][], webglBrain: ?RunningBrain | undefined,

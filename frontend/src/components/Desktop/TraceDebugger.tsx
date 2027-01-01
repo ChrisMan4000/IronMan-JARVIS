@@ -1,3 +1,4 @@
+// Modified for the IronMan J.A.R.V.I.S. project (see NOTICE). Original: https://github.com/open-jarvis/OpenJarvis (Apache-2.0)
 import { useState, useEffect, useCallback } from 'react';
 import type React from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -75,7 +76,7 @@ const styles: Record<string, React.CSSProperties> = {
   container: {
     background: colors.bg,
     color: colors.text,
-    fontFamily: "'Inter', 'Segoe UI', system-ui, sans-serif",
+    fontFamily: 'var(--font-body)',
     display: 'flex',
     height: '100%',
     boxSizing: 'border-box',
@@ -125,7 +126,7 @@ const styles: Record<string, React.CSSProperties> = {
   traceItemId: {
     fontSize: 13,
     fontWeight: 600,
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: 'var(--font-hud)',
     color: colors.accent,
     marginBottom: 3,
   },
@@ -238,7 +239,7 @@ const styles: Record<string, React.CSSProperties> = {
   stepDuration: {
     fontSize: 12,
     color: colors.textMuted,
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: 'var(--font-hud)',
   },
   stepDetails: {
     fontSize: 12,
@@ -256,7 +257,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   stepDetailValue: {
     color: colors.text,
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: 'var(--font-hud)',
     fontSize: 11,
     wordBreak: 'break-all',
   },

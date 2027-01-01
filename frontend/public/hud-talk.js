@@ -50,7 +50,7 @@ function startTalk() {
       cover.type = 'button';
       cover.style.cssText =
         'position:fixed;inset:0;z-index:99;border:0;background:rgba(2,6,11,.86);color:#19d3ff;' +
-        'font:20px Consolas,Menlo,monospace;letter-spacing:4px;padding:24px';
+        'font:20px "HUD Mono",Consolas,Menlo,monospace;letter-spacing:4px;padding:24px';
       cover.onclick = () => {
         if (audioContext) audioContext.resume();
         start();

@@ -141,7 +141,7 @@ function diagnosticRows(f) {
 /** @param {Frame} f  @param {Wings} wings */
 function drawDiagnosticsWing(f, { x0, y0, wl, rh }) {
   const breathing = (breath.rate / PI).toFixed(2);
-  drawText('CORE DIAGNOSTICS // BREATH ' + breathing + ' Hz', x0, y0 - 16 * u, 14 * u, f.color);
+  drawText('CORE DIAGNOSTICS // BREATH ' + breathing + ' Hz', x0, y0 - 16 * u, 17 * u, f.color, 'left', JarvisHud.titleFont);
   diagnosticRows(f).forEach(([label, levelAt, color, valueText], k) => {
     const y = y0 + k * rh;
     drawText(label, x0, y + 12 * u, 11 * u, f.dim);
@@ -167,7 +167,7 @@ function fanRows() {
 
 /** @param {Frame} f  @param {Wings} wings */
 function drawFanWing(f, { x1, y0, wr, rh }) {
-  drawText('FAN SPEEDS // LIVE', x1, y0 - 16 * u, 14 * u, f.color);
+  drawText('FAN SPEEDS // LIVE', x1, y0 - 16 * u, 17 * u, f.color, 'left', JarvisHud.titleFont);
   if (hw.fans === null) {
     drawText('LIBREHARDWAREMONITOR OFFLINE', x1 + wr, y0 - 16 * u, 11 * u, COLOR.orange, 'right');
   }
@@ -204,7 +204,7 @@ function drawTitleMeaning(cx, y, context = g) {
     ['', word.slice(1) + (i < words.length - 1 ? ' ' : '')],
   ]);
   const widthOf = (/** @type {[string, string]} */ [weight, text]) => {
-    context.font = weight + size + 'px Consolas,monospace';
+    context.font = JarvisHud.textFont(size, weight);
     return context.measureText(text).width;
   };
   let x = cx - parts.reduce((sum, part) => sum + widthOf(part), 0) / 2;
@@ -220,14 +220,14 @@ function drawTitleMeaning(cx, y, context = g) {
 /** @param {Frame} f */
 function drawTitle(f) {
   const { cx } = f;
-  const title = 'J . A . R . V . I . S .';
+  const title = 'J   .   A   .   R   .   V   .   I   .   S   .';
   const y = f.H * 0.04;
   const now = Date.now();
-  g.font = 36 * u + 'px Consolas,monospace';
+  g.font = JarvisHud.titleFont(36 * u);
   const width = g.measureText(title).width;
   g.shadowColor = COLOR.orange;
   g.shadowBlur = (14 + 5 * Math.sin(now / 600)) * u;
-  drawText(title, cx, y, 36 * u, COLOR.orange, 'center');
+  drawText(title, cx, y, 36 * u, COLOR.orange, 'center', JarvisHud.titleFont);
   // a light that runs over the letters every 3.5 s
   const shineX = cx - width / 2 - width * 0.3 + ((now % 3500) / 3500) * width * 1.6;
   const shine = g.createLinearGradient(shineX - width * 0.12, 0, shineX + width * 0.12, 0);
@@ -236,7 +236,7 @@ function drawTitle(f) {
   shine.addColorStop(1, 'rgba(255,255,255,0)');
   g.shadowColor = '#ffffff';
   g.shadowBlur = 10 * u;
-  drawText(title, cx, y, 36 * u, shine, 'center');
+  drawText(title, cx, y, 36 * u, shine, 'center', JarvisHud.titleFont);
   g.shadowBlur = 0;
   drawTitleMeaning(cx, y + 47 * u);
   drawText(HUD_CREDIT, cx, y + 59 * u, 9 * u, 'rgba(180,230,255,.6)', 'center');

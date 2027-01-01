@@ -396,7 +396,7 @@ const JarvisWeatherModel = (() => {
   window.WXD = false;
 
   JarvisHud.addStyleSheet(`
-#wxD{position:fixed;z-index:7;display:none;flex-direction:column;box-sizing:border-box;font-family:Consolas,monospace;
+#wxD{position:fixed;z-index:7;display:none;flex-direction:column;box-sizing:border-box;font-family:"HUD Mono",Consolas,monospace;
   color:#7fdcff;background:rgba(2,10,16,.95);border:1px solid rgba(25,211,255,.3);padding:.45em .7em;overflow:hidden;
   user-select:none}
 #wxD .days{display:flex;flex:none}
@@ -839,7 +839,7 @@ const JarvisWeatherModel = (() => {
     view.plotArea = plot && { left: plot.left, width: plot.width, count: plot.count };
     if (!plot) return;
     const { ctx, left, top, height } = plot;
-    ctx.font = plot.small + 'px Consolas,monospace';
+    ctx.font = JarvisHud.textFont(plot.small);
     ctx.textBaseline = 'middle';
     const second = series.second ? hours.map((i) => series.second[i]) : [];
     const known = plot.values.concat(second).filter((v) => v != null && isFinite(v));

@@ -20,7 +20,7 @@ const showTokenCount = (() => {
   function makeBox() {
     JarvisHud.addStyleSheet(`
 #jvTok{position:fixed;z-index:30;display:none;padding:3px 8px;border:1px solid rgba(60,190,235,.35);
-  background:rgba(0,0,0,.55);color:rgb(60,190,235);font:10px Consolas,monospace;font-variant-numeric:tabular-nums;
+  background:rgba(0,0,0,.55);color:rgb(60,190,235);font:10px "HUD Mono",Consolas,monospace;font-variant-numeric:tabular-nums;
   pointer-events:none}
 #jvTok b{color:#cfeefa;font-weight:normal}`);
     const element = JarvisHud.newElement('div');

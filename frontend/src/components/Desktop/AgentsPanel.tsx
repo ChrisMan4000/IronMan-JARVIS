@@ -1,3 +1,4 @@
+// Modified for the IronMan J.A.R.V.I.S. project (see NOTICE). Original: https://github.com/open-jarvis/OpenJarvis (Apache-2.0)
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   fetchManagedAgents,
@@ -641,7 +642,7 @@ function MemoryTab({ agent }: { agent: ManagedAgent }) {
       <div style={{ background: C.surface0, borderRadius: 8, padding: 14, border: `1px solid ${C.border}` }}>
         <pre style={{
           color: C.text, fontSize: 12, whiteSpace: 'pre-wrap', margin: 0,
-          fontFamily: "'JetBrains Mono', 'Fira Code', monospace", lineHeight: 1.6,
+          fontFamily: 'var(--font-hud)', lineHeight: 1.6,
         }}>
           {agent.summary_memory || 'No memory stored yet.'}
         </pre>

@@ -43,7 +43,7 @@
 #jvGear.on{color:#8fe6b8}
 .jvrug{position:relative;isolation:isolate}
 .jvrug>canvas.jvbx{position:absolute;left:0;top:0;width:100%;height:100%;z-index:-1;pointer-events:none}
-#jvSet,#jvFly{position:fixed;z-index:59;color:rgb(60,190,235);font:12px/1.4 Consolas,"Segoe UI Mono",monospace;
+#jvSet,#jvFly{position:fixed;z-index:59;color:rgb(60,190,235);font:12px/1.4 "HUD Mono",Consolas,"Segoe UI Mono",monospace;
   letter-spacing:.06em;transition:opacity .25s,transform .25s}
 #jvSet{left:14px;top:60px;width:520px}
 #jvFly{width:330px}
@@ -104,7 +104,7 @@
 .jvbtn{padding:6px 14px;border:1px solid rgb(60,190,235);background:rgba(0,0,0,.3);color:rgb(60,190,235);font:inherit;
   font-size:10px;letter-spacing:.2em;cursor:pointer}
 #jvSh{position:fixed;z-index:59;width:380px;max-height:calc(100vh - 24px);overflow:auto;color:rgb(60,190,235);
-  font:12px/1.4 Consolas,"Segoe UI Mono",monospace;letter-spacing:.06em;transition:opacity .25s,transform .25s;
+  font:12px/1.4 "HUD Mono",Consolas,"Segoe UI Mono",monospace;letter-spacing:.06em;transition:opacity .25s,transform .25s;
   scrollbar-width:thin;scrollbar-color:rgba(60,190,235,.35) transparent}
 #jvSh.hide{opacity:0;transform:translateX(-16px);pointer-events:none}
 .jvshlink,#jvLink{position:fixed;height:1px;background:linear-gradient(90deg,#8fe6b8,rgb(60,190,235));z-index:58;

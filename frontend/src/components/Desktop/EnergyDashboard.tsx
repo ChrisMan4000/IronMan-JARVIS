@@ -1,3 +1,4 @@
+// Modified for the IronMan J.A.R.V.I.S. project (see NOTICE). Original: https://github.com/open-jarvis/OpenJarvis (Apache-2.0)
 import { useState, useEffect, useCallback } from 'react';
 import type React from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -61,7 +62,7 @@ const styles: Record<string, React.CSSProperties> = {
     background: colors.bg,
     color: colors.text,
     padding: 24,
-    fontFamily: "'Inter', 'Segoe UI', system-ui, sans-serif",
+    fontFamily: 'var(--font-body)',
     height: '100%',
     overflowY: 'auto',
     boxSizing: 'border-box',

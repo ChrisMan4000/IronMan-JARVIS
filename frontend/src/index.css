@@ -1,6 +1,28 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./styles/shadcn.css";
+@import "@fontsource-variable/geist";
+
+/* Modified for the IronMan J.A.R.V.I.S. project (see NOTICE): three fonts, one job each.
+   Saira Condensed = titles, Geist = text, IBM Plex Mono = numbers and code. */
+@font-face {
+  font-family: 'Saira Condensed';
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/SairaCondensed-SemiBold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/IBMPlexMono-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/IBMPlexMono-Bold.woff2') format('woff2');
+}
 @custom-variant dark (&:is(.dark *));
 
 /*
@@ -62,8 +84,9 @@
     --sidebar-width: 260px;
     --chat-max-width: 720px;
 
-    --font-display: 'Chakra Petch', 'Space Grotesk', system-ui, sans-serif;
-    --font-hud: 'IBM Plex Mono', 'SF Mono', 'JetBrains Mono', ui-monospace, monospace;
+    --font-display: 'Saira Condensed', system-ui, sans-serif;
+    --font-body: 'Geist Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-hud: 'IBM Plex Mono', Consolas, ui-monospace, monospace;
 
     color-scheme: light;
   }
@@ -177,7 +200,7 @@
   }
 
   body {
-    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: var(--font-body);
     font-weight: 400;
     line-height: 1.5;
     letter-spacing: -0.01em;
@@ -185,6 +208,11 @@
     color: var(--color-text);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2 {
+    font-family: var(--font-display);
+    letter-spacing: 0;
   }
 
   ::selection {
@@ -298,7 +326,7 @@
     padding: 0.15em 0.35em;
     border-radius: var(--radius-sm);
     font-size: 0.85em;
-    font-family: "SF Mono", "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
+    font-family: var(--font-hud);
   }
 
   .prose pre {
@@ -315,7 +343,7 @@
   }
 
   .prose pre code {
-    font-family: "SF Mono", "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
+    font-family: var(--font-hud);
   }
 
   .prose ul, .prose ol {
@@ -414,10 +442,12 @@
   }
 
   .hud-title {
+    font-family: var(--font-display);
     font-weight: 600;
   }
 
   .hud-mono {
+    font-family: var(--font-hud);
     font-variant-numeric: tabular-nums;
   }
 
@@ -673,7 +703,8 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 @theme inline {
-  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: var(--font-body);
+  --font-mono: var(--font-hud);
   /* shadcn component tokens — namespaced to avoid collision with OpenJarvis design tokens */
   --color-cn-sidebar-ring: var(--sidebar-ring);
   --color-cn-sidebar-border: var(--sidebar-border);

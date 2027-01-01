@@ -22,7 +22,7 @@
 #jvQvSt.bad{color:#ff9a3d}`;
   const clipCss = `
 #jvVm{position:fixed;z-index:59;width:252px;font-size:10px !important;max-height:calc(100vh - 24px);overflow:auto;
-  color:rgb(60,190,235);font:12px/1.4 Consolas,"Segoe UI Mono",monospace;letter-spacing:.06em;
+  color:rgb(60,190,235);font:12px/1.4 "HUD Mono",Consolas,"Segoe UI Mono",monospace;letter-spacing:.06em;
   transition:opacity .25s,transform .25s;scrollbar-width:thin}
 #jvVm.hide{opacity:0;transform:translateX(-16px);pointer-events:none}
 #jvVm input[type=text]{font-size:10px;padding:2px 4px;flex:1}
