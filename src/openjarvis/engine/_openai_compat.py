@@ -11,6 +11,7 @@ from typing import Any, Dict, List
 import httpx
 
 from openjarvis.core.types import Message
+from openjarvis.engine import token_confidence
 from openjarvis.engine._base import (
     EngineConnectionError,
     EngineContextLengthError,
@@ -115,6 +116,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # Default to tool_choice=auto when tools are provided
         if self.engine_id == "lmstudio":
             _apply_lmstudio_settings(payload)
+            payload.setdefault("logprobs", True)  # for token_confidence
         if "tools" in payload and "tool_choice" not in payload:
             payload["tool_choice"] = "auto"
         try:
@@ -156,6 +158,9 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 "finish_reason": "error",
             }
         choice = choices[0]
+        token_confidence.remember(
+            token_confidence.score((choice.get("logprobs") or {}).get("content"))
+        )
         usage = data.get("usage", {})
         # Ensure prompt_tokens reflects the full prompt size (including
         # system prompt and all conversation history).

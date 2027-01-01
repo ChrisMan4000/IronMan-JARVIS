@@ -63,6 +63,54 @@ test('current facts without a web search: the helper searches and the model answ
   assert.deepEqual(page.log(), ['user: latest headlines', 'jarvis: Sunny.', 'lnk: LINKS > news.example']);
 });
 
+/* a first answer from the web, then the text; replies: what the model says from the second question on */
+async function followUp(text, replies) {
+  const page = chatPage({
+    replies: ['I do not know.', 'Three zones. Links: https://news.example/1', ...replies],
+    helper: { '/': { tools: { web: 0 } }, '/search': { ok: true, text: 'Zones https://news.example/1' } },
+  });
+  await type(page, 'latest fireworks in Berlin');
+  await type(page, text);
+  return page;
+}
+const searches = (page) => page.asked('/search').map(({ url }) => decodeURIComponent(url.split('q=')[1]));
+
+test('a follow-up after a web answer is searched with the topic of the chat', async () => {
+  const page = await followUp('the violence was there', ['0% confidence Unknown.', '"violence Berlin fireworks"', 'Some arrests. Links: https://news.example/1']);
+  assert.deepEqual(searches(page), ['latest fireworks in Berlin', 'violence Berlin fireworks']);
+  assert.match(models(page)[3].at(-1).content, /user: latest fireworks in Berlin\nassistant: Three zones[^]*Last message: the violence was there$/);
+  assert.match(models(page)[4].at(-1).content, /^the violence was there\n\(asked about: violence Berlin fireworks\)\n\nWeb results:\nZones/);
+  assert.deepEqual(page.log().slice(-2), ['jarvis: Some arrests.', 'lnk: LINKS > news.example']);
+});
+
+test('small talk after a web answer is not searched, and the question after it is no follow-up', async () => {
+  const page = await followUp('tell me a joke', ['You are welcome.', 'NONE', 'Fine.']);
+  assert.equal(searches(page).length, 1);
+  assert.ok(page.log().includes('jarvis: You are welcome.'));
+  await type(page, 'how are you');
+  assert.equal(models(page).filter(([system]) => /Write only NONE/.test(system.content)).length, 1);
+});
+
+test('thanks after a web answer is answered at once', async () => {
+  const page = await followUp('ok, thank you', ['You are welcome.']);
+  assert.deepEqual([searches(page).length, models(page).some(([system]) => /Write only NONE/.test(system.content))], [1, false]);
+});
+
+test('a deleted chat leaves nothing to follow up', async () => {
+  const page = await followUp('thank you', ['You are welcome.', 'NONE', 'Fine.']);
+  page.run('lastAnswerFromWeb = true');
+  page.run('resetChat')();
+  assert.equal(page.run('lastAnswerFromWeb'), false);
+});
+
+test('the measured confidence replaces the guess of the model', async () => {
+  const page = openHud({ upTo: 'hud-token-counter.js',
+    respond: ({ url }) => (url.includes('/v1/chat/') ? { ...chatReply('0% confidence Paris.'), confidence: 97 } : {}) });
+  await type(page, 'capital of France');
+  assert.equal(page.log()[1], 'jarvis: 97% confidence. Paris.');
+  assert.equal(page.run('chatMessages').at(-1).content, '97% confidence. Paris.');
+});
+
 test('sources of an answer without a document search are not shown', async () => {
   const page = chatPage({ replies: ['Paris.\nSources: plan.pdf'], helper: { '/': { tools: { doc: 0 } } } });
   await type(page, 'capital of France');

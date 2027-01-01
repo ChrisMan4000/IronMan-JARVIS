@@ -2,12 +2,15 @@
    how an answer is turned into words and pieces for the voice, and in which language. No page access here, so tests can run it alone.
    Loaded in <head>, before the chat and voice scripts that use it. */
 /* exported splitReply, linkFromSearch, markFuture, parseLightCommand, parseHeatingCommand, countQuestion, cleanForSpeech,
-   sayable, speechPieces, isInterruption, withoutThinking, LINK_QUESTION, LIGHT_WORDS, CURRENT_FACTS, DOCUMENT_QUESTION,
-   SPOKEN_LANGUAGES, replyLanguageHint, speechLanguage */
+   sayable, speechPieces, isInterruption, withoutThinking, withMeasuredConfidence, LINK_QUESTION, LIGHT_WORDS, CURRENT_FACTS, SMALL_TALK,
+   DOCUMENT_QUESTION, SPOKEN_LANGUAGES, replyLanguageHint, speechLanguage */
 
 /* ---------- which question is it ---------- */
 const LINK_QUESTION = /\b(links?|sources?|urls?|file ?names?|references?)\b/i;
 const LIGHT_WORDS = /\b(lights?|lamps?|hue|licht|lichter|lampen?)\b/i;
+/* an answer to these needs no search, so the model is not asked for one */
+const SMALL_TALK =
+  /^(?:ok(?:ay)?|thanks?|thank you|danke|cool|great|super|nice|good|hi|hello|hallo|bye|tsch\u00fcss|stopp?)\b[^?\d]{0,20}$/i;
 const CURRENT_FACTS =
   /\b(weather|forecast|temperature|news|headlines?|today|tonight|tomorrow|latest|right now|price of|stock|score|who won|exchange rate|wetter|nachrichten|aktuell|heute|morgen|kurs)\b/i;
 const DOCUMENT_QUESTION = new RegExp(
@@ -128,6 +131,15 @@ const FUTURE_WORDS =
 /** @param {string} reply */
 const withoutThinking = (reply) => (reply || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
 
+/** Puts the measured confidence (0-100) in place of the number the model guessed; without a measured one the reply stays.
+ *  @param {string} reply  @param {?number} [measured] */
+function withMeasuredConfidence(reply, measured) {
+  if (!reply || typeof measured !== 'number') return reply;
+  const guess =
+    /^\**\(?(?:NN\s?)?(?:\d{1,3}(?:\.\d+)?|NN)\s?%\)?(?:\s*confiden(?:ce|t)\b|(?=\s*(?:[.:;]|\n)))\**[.,:;]?\**\s*/i;
+  return measured + '% confidence. ' + reply.replace(guess, '');
+}
+
 /** True when a web search really returned this address (or a longer one under it).
  *  @param {string} url  @param {?string[]} searchUrls */
 function linkFromSearch(url, searchUrls) {
@@ -195,6 +207,7 @@ function splitReply(reply) {
       addUrl(url);
       return '';
     })
+    .replace(/^[ \t]*[-*\u2022][ \t]*$\n?/gm, '') // list points that held only an address
     .replace(/[ \t]+([.,;:!?])/g, '$1')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/[ \t]{2,}/g, ' ')

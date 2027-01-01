@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message, Role, ToolCall
+from openjarvis.engine import token_confidence
 from openjarvis.prompt.mood_tones import strip_mood_tag
 from openjarvis.server.model_capabilities import is_embed_only_model
 from openjarvis.server.models import (
@@ -532,6 +533,7 @@ def _handle_direct(
     app_config=None,
 ) -> ChatCompletionResponse:
     """Direct engine call without agent."""
+    token_confidence.take()  # drop a score left by other work on this thread
     messages = _to_messages(req.messages)
     messages = _ensure_identity_prompt(messages, app_config)
     kwargs: dict[str, Any] = {}
@@ -623,6 +625,7 @@ def _handle_direct(
             total_tokens=usage.get("total_tokens", 0),
         ),
         complexity=complexity_info,
+        confidence=token_confidence.take(),
     )
 
 
@@ -693,6 +696,7 @@ def _handle_agent(
         original_model = agent._model
         if model:
             agent._model = model
+        token_confidence.take()  # drop a score left by other work on this thread
         try:
             if trace_store is not None:
                 from openjarvis.traces.collector import TraceCollector
@@ -735,6 +739,7 @@ def _handle_agent(
         ],
         usage=usage,
         complexity=complexity_info,
+        confidence=token_confidence.take(),
     )
 
 

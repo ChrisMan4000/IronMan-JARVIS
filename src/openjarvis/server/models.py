@@ -72,6 +72,8 @@ class ChatCompletionResponse(BaseModel):
     choices: List[Choice] = Field(default_factory=list)
     usage: UsageInfo = Field(default_factory=UsageInfo)
     complexity: Optional[ComplexityInfo] = None
+    # 0-100, measured from the token probabilities (engine/token_confidence.py)
+    confidence: Optional[int] = None
 
 
 # ---------------------------------------------------------------------------

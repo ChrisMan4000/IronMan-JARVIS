@@ -76,3 +76,18 @@ test('what stops Jarvis while he speaks', () => {
   for (const heard of ['Stop!', 'please stop', 'enough now']) assert.equal(call('isInterruption', heard), true, heard);
   for (const heard of ['you', '', 'the train will stop at the next station']) assert.equal(call('isInterruption', heard), false, heard);
 });
+
+test('the measured confidence takes the place of the guess, a percentage of the answer stays', () => {
+  const rate = page.run('withMeasuredConfidence');
+  for (const guess of ['0% confidence ', '95% confidence\n', 'NN90%. ', '**80% confidence.** ', '']) {
+    assert.equal(rate(guess + 'Yes, 5% more.', 71), '71% confidence. Yes, 5% more.');
+  }
+  assert.equal(rate('50% of them agree.', 71), '71% confidence. 50% of them agree.');
+  assert.equal(rate('0% confidence Yes.', null), '0% confidence Yes.');
+  assert.equal(rate('', 71), '');
+});
+
+test('links given as a list leave no empty list points', () => {
+  const { shown, urls } = call('splitReply', 'Two reports.\n\nLinks:\n- https://a.example/1\n- https://b.example/2');
+  assert.deepEqual([shown, urls], ['Two reports.', ['https://a.example/1', 'https://b.example/2']]);
+});

@@ -14,6 +14,7 @@ let chatGeneration = 0; // +1 on every DELETE CHAT: an answer still on its way i
 /** @type {Sources} */
 let lastSources = { files: [], urls: [] }; // of the last answer, for "show me the sources"
 let lastQuestionAt = 0; // seconds since 1970, 0 = none yet; a tool that ran later than this ran for the last question
+let lastAnswerFromWeb = false; // then the next question may be a follow-up that needs a web search too
 const MAX_MESSAGES = 22; // the system prompt, the last ten questions with answers and the new question
 
 /* ---------- the chat for the other scripts, which only read the variables above ---------- */
@@ -27,6 +28,7 @@ function resetChat() {
   chatMessages.length = 1;
   chatGeneration++;
   lastSources = { files: [], urls: [] };
+  lastAnswerFromWeb = false;
 }
 
 /** The model that LM Studio has loaded answers from now on; kept for the next start.  @param {string} [id] */
@@ -226,8 +228,11 @@ function postChat(body, headers) {
   });
 }
 
-/** @param {{choices: {message: {content: string}}[]}} response */
+/** @typedef {{choices: {message: {content: string}}[], confidence?: ?number}} ChatResponse */
+/** @param {ChatResponse} response */
 const replyText = (response) => withoutThinking(response.choices[0].message.content);
+/** The reply with the confidence the server measured.  @param {ChatResponse} response */
+const ratedReply = (response) => withMeasuredConfidence(replyText(response), response.confidence);
 
 const systemPrompt = () =>
   SYSTEM_PROMPT +
@@ -247,7 +252,7 @@ async function askModel(text, question) {
   if (!response.ok) throw new Error('Chat failed: ' + response.status);
   const answer = await response.json();
   showTokenCount(answer.usage, performance.now() - started);
-  return replyText(answer);
+  return ratedReply(answer);
 }
 
 /* one word with the full instructions, so the first real question is answered faster */
@@ -260,7 +265,7 @@ function warmUpModel() {
 }
 
 /** One question with its own instructions and no tools.  @param {string} instructions  @param {string} text
- *  @returns {Promise<string>} */
+ *  @returns {Promise<ChatResponse>} */
 async function askModelDirect(instructions, text) {
   const messages = [
     { role: 'system', content: instructions },
@@ -268,7 +273,7 @@ async function askModelDirect(instructions, text) {
   ];
   const response = await postChat({ messages }, { 'X-Jarvis-Direct': '1' });
   if (!response.ok) throw new Error('Chat failed: ' + response.status);
-  return replyText(await response.json());
+  return response.json();
 }
 
 /* ---------- checks and fallbacks after the answer ---------- */
@@ -279,20 +284,48 @@ async function ranForThisQuestion(tool) {
 }
 const directIntro = () => 'You are J.A.R.V.I.S. Current date: ' + new Date().toDateString() + '. ';
 
-/** Current facts but the model skipped web_search: the helper searches and the model answers from the results.
+const MAX_FOLLOW_UP_CHARS = 200; // a longer text is a question of its own, and the helper cuts a search there
+
+/** A question right after a web answer, as a search that stands on its own ("the violence was in Berlin" -> "violence Berlin New
+ *  Year's Eve"); '' when it needs no web search.  @param {string} text  @returns {Promise<string>} */
+async function followUpSearch(text) {
+  const earlier = chatMessages
+    .slice(1, -1)
+    .slice(-4)
+    .map(({ role, content }) => role + ': ' + (typeof content === 'string' ? content.slice(0, 400) : ''));
+  const answer = await askModelDirect(
+    directIntro() +
+      'Write the web search query for the last message of a chat. The last message may be a question, or only a short statement, correction or added detail about the topic of the chat. The query must make sense without the chat: always name the event the chat is about, the place, and month and year for a recent event. Example: the chat is about the Carnival parade in Rio, the last message is "the accident was at the harbour", the query is: Carnival parade Rio harbour accident February 2026. Write only NONE if the last message is thanks, a greeting, small talk, a joke, a calculation, a coding task or a command for lights, music or other devices. Reply with the query or NONE, nothing else.',
+    'Chat:\n' + earlier.join('\n') + '\n\nLast message: ' + text,
+  );
+  const query = replyText(answer).split('\n')[0].replace(/["*`]/g, '').trim();
+  return /^none\b/i.test(query) ? '' : query.slice(0, MAX_FOLLOW_UP_CHARS);
+}
+
+/** What to search for when the model skipped web_search; '' = nothing.  @param {string} text  @returns {Promise<string>} */
+async function missedSearch(text) {
+  const followUp = lastAnswerFromWeb && text.length <= MAX_FOLLOW_UP_CHARS ? await orKeepReply(followUpSearch(text)) : '';
+  return followUp || (CURRENT_FACTS.test(text) ? text : '');
+}
+
+/** Current facts or a follow-up, but the model skipped web_search: the helper searches and the model answers from the results.
  *  @param {string} text  @param {string[]} searchUrls  the found addresses are added here  @returns {Promise<string>} the new
  *  answer or '' */
 async function answerFromWeb(text, searchUrls) {
   await new Promise((resolve) => setTimeout(resolve, 1300)); // the helper notes tool calls with a short delay
   if (await ranForThisQuestion('web')) return '';
-  const results = await JarvisHud.helperJson('/search?q=' + encodeURIComponent(text));
+  const query = await missedSearch(text);
+  if (!query) return '';
+  const results = await JarvisHud.helperJson('/search?q=' + encodeURIComponent(query));
   if (!results.ok || !results.text) return '';
   searchUrls.push(...(results.text.match(WEB_ADDRESS) || []));
-  return askModelDirect(
+  const question = query === text ? text : text + '\n(asked about: ' + query + ')';
+  const answer = await askModelDirect(
     directIntro() +
-      'Answer the question briefly using ONLY the web results given. End with a Links: line of the result URLs.',
-    text + '\n\nWeb results:\n' + results.text.slice(0, 4000),
+      'Answer the question briefly using ONLY the web results given. Prefer the newest results, and if they are about an earlier year than asked, say so. End with one final line in exactly this form: Links: https://full-url-1; https://full-url-2 (full URLs from the results, at most 3).',
+    question + '\n\nWeb results:\n' + results.text.slice(0, 4000),
   );
+  return ratedReply(answer);
 }
 
 /** The same for a question about the user's documents when the model skipped oracle_search or named no sources.
@@ -301,12 +334,13 @@ async function answerFromDocuments(text, reply) {
   if ((await ranForThisQuestion('doc')) && /\bSources:/i.test(reply)) return '';
   const results = await JarvisHud.helperJson('/docsearch?q=' + encodeURIComponent(text));
   if (!results.ok || !/Passages from the ORACLE/.test(results.text || '')) return '';
-  return askModelDirect(
+  const answer = await askModelDirect(
     directIntro() +
       'Answer the question in one to three short sentences of plain text, using ONLY the document passages given. Begin with your confidence in exactly this form: NN% confidence, where NN is your real confidence from 0 to 100. End with one extra final line in exactly this form: Sources: exact_file_name_1; exact_file_name_2 (file names exactly as given in the passages).' +
       languageHint(),
     text + '\n\nDocument passages:\n' + results.text.slice(0, 5000),
   );
+  return ratedReply(answer);
 }
 
 /** @param {Promise<string>} followUp */
@@ -341,8 +375,11 @@ async function answerQuestion(text, question, hasImage) {
   let reply = await askModel(text, question);
   if (generation !== chatGeneration) return null;
   let fromDocuments = false;
-  if (!hasImage && CURRENT_FACTS.test(text)) reply = (await orKeepReply(answerFromWeb(text, searchUrls))) || reply;
-  if (!hasImage && DOCUMENT_QUESTION.test(text)) {
+  const aboutDocuments = DOCUMENT_QUESTION.test(text);
+  const mayFollowUp = lastAnswerFromWeb && !aboutDocuments && !LIGHT_WORDS.test(text) && !SMALL_TALK.test(text);
+  const mayNeedWeb = CURRENT_FACTS.test(text) || mayFollowUp;
+  if (!hasImage && mayNeedWeb) reply = (await orKeepReply(answerFromWeb(text, searchUrls))) || reply;
+  if (!hasImage && aboutDocuments) {
     const documentReply = await orKeepReply(answerFromDocuments(text, reply));
     fromDocuments = Boolean(documentReply);
     reply = documentReply || reply;
@@ -352,6 +389,7 @@ async function answerQuestion(text, question, hasImage) {
   if (serverUrls && serverUrls.length && !hasImage && !/\bLinks:/i.test(reply)) {
     reply += '\nLinks: ' + serverUrls.slice(0, 3).join('; ');
   }
+  if (generation === chatGeneration) lastAnswerFromWeb = Boolean(searchUrls.length || (serverUrls && serverUrls.length));
   return { reply, searchUrls: serverUrls && [...searchUrls, ...serverUrls], fromDocuments };
 }
 
