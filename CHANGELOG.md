@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### IronMan J.A.R.V.I.S. HUD v1.69 (2027-01-02)
+
+- **Fixed:** web search, document search, lights, heating and the other tools run again when the model asks for them. In v1.68 LM Studio refused every question with tools, and Jarvis then asked without them.
+- **Changed:** the measured confidence is used only for answers without tools; other answers show the model's own number, because LM Studio cannot measure both.
+- **Changed:** merged 84 commits of the original OpenJarvis (up to 2027-01-02): a damaged line no longer loses saved facts, git and MCP text is read as UTF-8, `http_request` checks the address of every connection, imported skills are scanned.
+- **Fixed:** speech recognition set to `auto` goes on with the processor when the NVIDIA libraries are missing.
+- **Security:** glob and minimatch (chat page) close five Dependabot alerts. orjson is no longer in the lockfile. Pillow (1 alert) has no fixed release yet; Jarvis does not use the affected part.
+- **Known:** setuptools stays below 81, because the Chatterbox voice needs a part that newer versions removed.
+
 ### IronMan J.A.R.V.I.S. HUD v1.68 (2027-01-02)
 
 - **Changed:** the NEURAL CORE box shows a glitching wave of points with the activity as an orange number in its center (needs a graphics card). Without one, or with `?nowave` in the address, the old brain cloud stays.
