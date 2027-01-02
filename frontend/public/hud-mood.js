@@ -183,15 +183,16 @@
     `<div class="jvrow jvtone"><label>${mood.toUpperCase()}</label>` +
     `<input type="text" maxlength="200" id="jvTone_${mood}"></div>`;
   /** @param {SettingsPanel} panel */
-  const sectionHtml = ({ row, hint, slider }) =>
+  const sectionHtml = ({ row, foldRow, hint, slider }) =>
     '<h2>MOOD<span class="jvhint" id="jvMoodSt"></span></h2><div id="jvMoodG">' +
     toggleCell('READ MY MOOD', 'qm') +
     '<div id="jvMoodMore"><div title="One line in the chat per spoken question: mood and reply style">' +
     toggleCell('SHOW IN CHAT', 'qm_show') +
     '</div><div id="jvMoodVr">' +
     toggleCell('VOICE FOLLOWS', 'qm_voice') +
-    '</div><div class="jvrow jvc" id="jvToneB" style="cursor:pointer"><label>TONES, CERTAINTY</label><span></span>' +
-    '<span class="val">\u25B8</span></div><div id="jvTones" style="display:none">' +
+    '</div>' +
+    foldRow('jvToneB', 'TONES, CERTAINTY', 'jvc') +
+    '<div id="jvTones" style="display:none">' +
     row('MINIMUM CERTAINTY', slider('qm_min', 30, 95, '%')) +
     hint('Below this the mood is ignored') +
     MOODS.map(toneRow).join('') +

@@ -394,6 +394,7 @@
   /** @type {?{node: any, key: string, text: string}[]} */
   let domTexts = null;      // the page texts being decoded, with their original
   let brainStarted = false;
+  let waveStarted = false;
   let done = false;
 
   handOver.texts = new Map();
@@ -649,8 +650,25 @@
     });
   }
 
+  /** @param {RunningWave} wave */
+  function drawNeuralWave(wave) {
+    // the HUD under this overlay goes on drawing the wave; here it starts as a line and builds itself up
+    if (!waveStarted) wave.restart();
+    waveStarted = true;
+    const { x, y, w, h } = neuralInside();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 1;
+    ctx.drawImage(wave.canvas, x, y, w, h);
+    ctx.restore();
+  }
+
   /** @param {number} t */
   function drawBrain(t) {
+    if (handOver.neuralWave) {
+      if (t >= TIME.brainShown) drawNeuralWave(handOver.neuralWave);
+      return;
+    }
     const cloud = handOver.neuralCloud;
     if (!cloud || t < TIME.brainShown) return;
     if (!brainSeeds) brainSeeds = cloud.points.map(() => [random(), random(), random(), random()]);

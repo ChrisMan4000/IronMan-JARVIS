@@ -13,6 +13,7 @@
  * What the scripts that add a part to the panel build it with.
  * @typedef {object} SettingsPanel
  * @property {(label: string, control: string, value?: string) => string} row  HTML of a line: label, control, value
+ * @property {(id: string, label: string, className?: string) => string} foldRow  a line with an arrow button
  * @property {(text: string) => string} hint
  * @property {(key: string, options: string[], labels?: string[]) => string} segments  HTML of a row of buttons
  * @property {(key: string, min: number, max: number, format: SliderFormat) => string} slider
@@ -94,6 +95,13 @@
   transition:.2s}
 .jvtg.on{border-color:#8fe6b8}
 .jvtg.on:after{left:27px;background:#8fe6b8}
+.jvfold{cursor:pointer}
+.jvexp{width:42px;height:18px;padding:0;border:1px solid rgba(60,190,235,.6);background:rgba(0,0,0,.3);cursor:pointer;
+  justify-self:start;display:grid;place-items:center}
+.jvexp:after{content:"";width:6px;height:6px;border:solid rgb(60,190,235);border-width:0 2px 2px 0;
+  transform:translateY(-2px) rotate(45deg);transition:transform .2s}
+.jvexp[aria-expanded=true]:after{transform:translateY(2px) rotate(225deg)}
+.jvfold:hover .jvexp,.jvexp:focus-visible{background:rgba(60,190,235,.25);border-color:rgb(60,190,235)}
 .jvrug select,.jvrug input[type=text]{width:100%;min-width:0;box-sizing:border-box;background:#061520;color:rgb(60,190,235);
   border:1px solid rgba(60,190,235,.35);font:inherit;font-size:11px;padding:3px 5px}
 .jvrow>select{font-size:10px;padding:3px}
@@ -139,6 +147,11 @@ html.jvNoConf .jvConf{display:none}`);
   /** @param {string} label  @param {string} control  @param {string} [value] */
   const row = (label, control, value = '') =>
     '<div class="jvrow"><label>' + label + '</label>' + control + '<span class="val">' + value + '</span></div>';
+  /** A line that shows or hides the rows below it (toggleFold): arrow down = closed, arrow up = open.
+   *  @param {string} id  @param {string} label  @param {string} [className] */
+  const foldRow = (id, label, className = '') =>
+    '<div class="jvrow jvfold ' + className + '" id="' + id + '"><label>' + label + '</label>' +
+    '<button type="button" class="jvexp" aria-expanded="false" aria-label="' + label + '"></button></div>';
   /** @param {string} text */
   const hint = (text) => '<div class="jvhint">' + text + '</div>';
   /** @param {string} title  @param {string} content  @param {string} [id] */
@@ -274,12 +287,12 @@ html.jvNoConf .jvConf{display:none}`);
     button: byId('jvCb'), box: voicePanel, line: voiceLine, onToggle: turnArrow(byId('jvCbArr')),
   });
 
-  /** Opens or closes the rows below a "MORE" row and turns its arrow; returns true when they are open now.
+  /** Opens or closes the rows below a foldRow and turns its arrow; returns true when they are open now.
    *  @param {HTMLElement} foldHeader  @param {HTMLElement} rows */
   function toggleFold(foldHeader, rows) {
     const open = rows.style.display === 'none';
     rows.style.display = open ? '' : 'none';
-    foldHeader.querySelector('.val').textContent = open ? '\u25BE' : '\u25B8';
+    foldHeader.querySelector('.jvexp').setAttribute('aria-expanded', String(open));
     return open;
   }
 
@@ -399,7 +412,8 @@ html.jvNoConf .jvConf{display:none}`);
 
   /** @type {SettingsPanel} */
   window.JarvisPanel = {
-    row, hint, segments, slider, header, foldoutButton, makeFoldout, turnArrow, toggleFold, bindControls, renderControls,
+    row, foldRow, hint, segments, slider, header, foldoutButton, makeFoldout, turnArrow, toggleFold, bindControls,
+    renderControls,
     closeChatterboxVoices: voiceFoldout.close,
     onClose: (listener) => closeListeners.push(listener),
   };

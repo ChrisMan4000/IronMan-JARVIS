@@ -1,5 +1,6 @@
-/* NEURAL CORE panel: a turning cloud of points in the shape of a brain that fires faster while Jarvis works. The phone's old
-   brain (hud-phone.js, without WebGL) uses the same helpers. */
+/* NEURAL CORE panel: with a graphics card the glitching wave of hud-wave.js with the activity in its centre, else a turning cloud
+   of points in the shape of a brain that fires faster while Jarvis works. The phone's old brain (hud-phone.js, without WebGL)
+   uses the same helpers. */
 /* exported drawNeural, nearestEdges, turnPoint, activityTarget, firesPulse, edgeGlow, nodeFlicker, neuralScale */
 /** @typedef {{points: number[][], edges: number[][]}} PointCloud  points as [x, y, z], edges as pairs of point numbers
  *  @typedef {{last: number, rot: number, pulse: number, flick: number, sig: number}} BrainPose  time of the last frame, the turn and
@@ -126,15 +127,113 @@ function drawNeuralNode(f, [x, y, , size], index, pose, activity) {
   dot(x, y, radius * 3);
 }
 
+/* ---------- the wave ---------- */
+const MAX_WAVE_LOSSES = 5; // a restarted graphics driver drops the picture
+const PERCENT_MS = 700; // the number changes at most this often, so that it can be read
+const wave = { losses: 0, percent: 0, percentTime: -Infinity, color: [60, 190, 235] }; // colour of the state, glides
+
+/** The wave, made with the first call; null = not possible here, then the brain cloud is drawn.  @returns {?RunningWave} */
+function ensureNeuralWave() {
+  const { bootHandOver } = JarvisHud;
+  if (!hw.gpu || !window.JarvisWave || /[?&]nowave/.test(location.search)) return null;
+  if (bootHandOver.neuralWave !== undefined) return bootHandOver.neuralWave;
+  const canvas = document.createElement('canvas'); // never in the page: the HUD copies it into its own canvas
+  bootHandOver.neuralWave = window.JarvisWave(canvas);
+  canvas.addEventListener('webglcontextlost', () => {
+    bootHandOver.neuralWave = ++wave.losses < MAX_WAVE_LOSSES ? undefined : null;
+  });
+  return bootHandOver.neuralWave;
+}
+
+/** The inner area of the panel; hud-boot.js (neuralInside) shows the wave at the same place.  @param {Panel} p  @returns {Rect} */
+const waveArea = (p) => ({ x: p.x + 10 * u, y: p.y + 42 * u, w: p.w - 20 * u, h: p.h - 68 * u });
+
+/** Two crosses that start as one in the middle and run to both ends of the wave.
+ *  @param {Rect} area  @param {WaveStage} stage */
+function drawCrosshairs({ x, y, w, h }, stage) {
+  const arm = 6 * u;
+  const middle = y + h * 0.49;
+  g.lineWidth = u;
+  g.globalAlpha = 0.9 * stage.cross;
+  for (const end of [-0.26, 0.25]) {
+    const at = x + w * (0.5 + end * stage.crossOut);
+    line(at - arm, middle, at + arm, middle);
+    line(at, middle - arm * 1.3, at, middle + arm * 1.3);
+  }
+}
+
+/** Scales at both sides, state and activity bar. After the crush the texts type themselves in.
+ *  @param {Frame} f  @param {Rect} area  @param {WaveStage} stage */
+function drawWaveLabels(f, { x, y, w, h }, stage) {
+  const color = stage.fresh > 0.02 ? 'rgb(226,255,120)' : f.color;
+  /** @param {string} text  @param {number} left  @param {number} top  @param {number} size  @param {number} alpha
+   *  @param {CanvasTextAlign} [align]  @param {(size: number) => string} [fontOf] */
+  const label = (text, left, top, size, alpha, align, fontOf) => {
+    g.globalAlpha = alpha * stage.label;
+    drawText(text.slice(0, Math.ceil(text.length * stage.typed)), x + w * left, y + h * top, size * u, color, align, fontOf);
+  };
+  g.strokeStyle = color;
+  drawCrosshairs({ x, y, w, h }, stage);
+  ['10.00', '20.00', '30.00', '40.00'].forEach((text, i) => {
+    label(text, 0.135, 0.34 + i * 0.1, 10, 0.55);
+    label(text, 0.865, 0.34 + i * 0.1, 10, 0.55, 'right');
+  });
+  label(STATE_LABEL[voiceState], 0.03, 0.24, 13, 0.9);
+  label('LIVE', 0.97, 0.24, 13, 0.9, 'right');
+  const barX = x + w * 0.27;
+  const barY = y + h * 0.93;
+  g.fillStyle = f.color;
+  g.globalAlpha = 0.3;
+  g.fillRect(barX, barY, w * 0.46, 1.5 * u);
+  g.globalAlpha = 0.9;
+  g.fillRect(barX, barY - 0.5 * u, w * 0.46 * wave.percent / 100, 2.5 * u);
+  g.globalAlpha = 1;
+}
+
+/** @param {Frame} f  @param {Panel} p  @param {RunningWave} view */
+function drawNeuralWave(f, p, view) {
+  const area = waveArea(p);
+  const scale = devicePixelRatio || 1;
+  if (f.t - wave.percentTime > PERCENT_MS) {
+    wave.percent = Math.round(coreActivity);
+    wave.percentTime = f.t;
+  }
+  const target = f.color.match(/\d+/g).map(Number);
+  wave.color = wave.color.map((part, i) => part + (target[i] - part) * 0.12);
+  view.draw({
+    t: f.t,
+    width: Math.max(1, Math.round(area.w * scale)),
+    height: Math.max(1, Math.round(area.h * scale)),
+    activity: coreActivity / 100,
+    color: wave.color.map((part) => part / 255),
+    text: wave.percent + '%',
+  });
+  g.save();
+  g.globalCompositeOperation = 'lighter';
+  g.globalAlpha = 1;
+  g.drawImage(view.canvas, area.x, area.y, area.w, area.h);
+  g.restore();
+  drawWaveLabels(f, area, view.stage());
+  drawText('ACTIVITY', p.x + p.w / 2, p.y + p.h * 0.94, 13 * u, f.dim, 'center');
+}
+
 /** @param {Frame} f  @param {Panel} p */
 function drawNeural(f, p) {
+  coreActivity += (activityTarget(f.t, f.soundLevel) * 100 - coreActivity) * 0.1;
+  drawBox(p.x, p.y, p.w, p.h, 'NEURAL CORE');
+  const view = ensureNeuralWave();
+  if (view) drawNeuralWave(f, p, view);
+  else drawNeuralCloud(f, p);
+}
+
+/* ---------- the brain cloud ---------- */
+/** @param {Frame} f  @param {Panel} p */
+function drawNeuralCloud(f, p) {
   const { t, rgb, soundLevel } = f;
   const cx = p.x + p.w / 2;
   const cy = p.y + p.h * 0.5;
-  drawBox(p.x, p.y, p.w, p.h, 'NEURAL CORE');
   const cloud = JarvisHud.bootHandOver.neuralCloud || brainCloud();
   JarvisHud.bootHandOver.neuralCloud = cloud;
-  coreActivity += (activityTarget(t, soundLevel) * 100 - coreActivity) * 0.1;
   const activity = coreActivity / 100;
   const pose = moveBrainPose(t, activity);
   const scale = neuralScale(p) * (1 + 0.05 * f.core.inhale + soundLevel * 0.08);

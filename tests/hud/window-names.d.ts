@@ -12,6 +12,7 @@ interface Window {
   JarvisPanel: SettingsPanel;
   JarvisBrain?: (canvas: HTMLCanvasElement, options?: { detail?: number; fps?: number }) => RunningBrain | null;
   VoiceTerrain?: (canvas: HTMLCanvasElement) => RunningTerrain | null;
+  JarvisWave?: (canvas: HTMLCanvasElement) => RunningWave | null;
   PHN: boolean;
   WXD: boolean;
   WXBTN?: Rect;

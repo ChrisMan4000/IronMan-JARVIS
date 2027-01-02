@@ -11,8 +11,9 @@
     element.style.display = visible ? '' : 'none';
   };
   const { newElement, addStyleSheet } = JarvisHud;
-  const { row, hint, segments, slider, toggleFold, makeFoldout, bindControls, renderControls, closeChatterboxVoices } =
-    window.JarvisPanel;
+  const {
+    row, foldRow, hint, segments, slider, toggleFold, makeFoldout, bindControls, renderControls, closeChatterboxVoices,
+  } = window.JarvisPanel;
   const voiceSection = byId('jvVoice');
 
   const engineCss = `
@@ -69,7 +70,7 @@
     '</div>' +
     row('EXPRESSIVENESS', slider('qv_temp', 30, 130, 'd')) +
     hint('0.9 = natural \u00b7 new voice or style loads once (10-30 s)') +
-    '<div class="jvrow" id="jvQvMoreB" style="cursor:pointer"><label>MORE</label><span></span><span class="val">\u25B8</span></div>' +
+    foldRow('jvQvMoreB', 'MORE') +
     '<div id="jvQvMore" style="display:none">' +
     row('START SPEED', segments('qv_speed', ['FAST', 'BAL', 'QUALITY'])) +
     row('INTERRUPT', segments('qv_sens', ['LOW', 'MED', 'HIGH'])) +

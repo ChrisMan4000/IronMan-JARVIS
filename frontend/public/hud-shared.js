@@ -1,7 +1,7 @@
 /* The contract between the HUD's scripts. Loaded first, in <head>. hud.html is only the frame of the page: its scripts are classic
    scripts that share their top-level names, loaded in this order:
-   hud-shared (this file), hud-settings-model, hud-settings-store, hud-version, hud-text, hud-webgl, hud-brain, hud-terrain |
-   hud-home (optional) | hud-log, hud-voice, hud-chat, hud-data, hud-weather-data, hud-models, hud-approvals, hud-draw,
+   hud-shared (this file), hud-settings-model, hud-settings-store, hud-version, hud-text, hud-webgl, hud-brain, hud-terrain,
+   hud-wave | hud-home (optional) | hud-log, hud-voice, hud-chat, hud-data, hud-weather-data, hud-models, hud-approvals, hud-draw,
    hud-ring-shape, hud-brainview, hud-ring, hud-panels, hud-map, hud-neural, hud-phone, hud-history, hud-frame | hud-local (optional),
    hud-weather, hud-token-counter, hud-panel-frame, hud-settings, hud-chatterbox-voices, hud-smart-home, hud-voice2,
    hud-voice-settings, hud-mood, hud-talk, hud-start | hud-boot-scene, hud-boot.
@@ -40,6 +40,8 @@
                   undefined = not tried yet, null = no WebGL here, object = running
      neuralCloud  the point cloud {points, edges} of the NEURAL CORE panel, made by hud-neural.js
      neuralPose   its current rotation {rot, ...}, updated by hud-neural.js every frame
+     neuralWave   the WebGL wave (hud-wave.js) that replaces the cloud on a PC with a graphics card, made by hud-neural.js:
+                  undefined = not tried yet, null = not possible here, object = running
      drawWear(ctx, W, H)  paints the HUD's scratches and dust over another canvas (set by hud-draw.js)
 
    Extension hooks (used by the private hud-local.js; any number of handlers):
@@ -278,10 +280,11 @@ const JarvisHud = (function () {
     layout, panels, wings, mapArea, isPhone, overGateway, helperUrl, wakeUrl, voiceUrl, helperAnswer, helperJson,
     routeDirectRequests, readStorage, writeStorage, newElement, addStyleSheet, confirmClick,
     /** @type {{texts: ?Map<string, TextRecord>, active: boolean, mapDots: ?number[][], webglBrain: ?RunningBrain | undefined,
-     *   neuralCloud: ?PointCloud, neuralPose: ?BrainPose,
+     *   neuralCloud: ?PointCloud, neuralPose: ?BrainPose, neuralWave: ?RunningWave | undefined,
      *   drawWear: ?((context: CanvasRenderingContext2D, W: number, H: number) => void)}} */
     bootHandOver: {
-      texts: null, active: false, mapDots: null, webglBrain: undefined, neuralCloud: null, neuralPose: null, drawWear: null,
+      texts: null, active: false, mapDots: null, webglBrain: undefined, neuralCloud: null, neuralPose: null,
+      neuralWave: undefined, drawWear: null,
     },
     /** @param {(text: string) => boolean} fn */
     onAsk(fn) { askHandlers.push(fn); },

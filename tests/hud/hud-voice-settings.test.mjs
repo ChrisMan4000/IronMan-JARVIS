@@ -53,10 +53,13 @@ test('the own style field shows only with the style CUSTOM', async () => {
 
 test('MORE opens and closes', async () => {
   const { page, visible } = await settingsPage();
-  page.byId('jvQvMoreB').click();
-  assert.deepEqual([visible('jvQvMore'), page.byId('jvQvMoreB').querySelector('.val').textContent], [true, '\u25BE']);
-  page.byId('jvQvMoreB').click();
-  assert.equal(visible('jvQvMore'), false);
+  const more = page.byId('jvQvMoreB');
+  const state = () => [visible('jvQvMore'), more.querySelector('.jvexp')['aria-expanded']];
+  assert.deepEqual(state(), [false, 'false']);
+  more.click();
+  assert.deepEqual(state(), [true, 'true']);
+  more.click();
+  assert.deepEqual(state(), [false, 'false']);
 });
 
 test('an uploaded clip becomes the voice; a refused one says why', async () => {

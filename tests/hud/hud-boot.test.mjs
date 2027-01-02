@@ -130,3 +130,16 @@ test('over the running HUD: its own texts are revealed, and the whole page is ba
   assert.ok(page.drawn().includes('CORE STATUS'), 'the HUD draws its texts again');
   assert.deepEqual(page.warnings, []);
 });
+
+test('the wave of the neural core builds itself up once, in place of the flying points', async () => {
+  const page = startBoot();
+  let restarts = 0;
+  const canvas = { wave: true };
+  page.handOver.neuralWave = { canvas, restart: () => { restarts++; }, draw() {}, stage: () => ({}) };
+  hudText(page, 'RAM 20 GB', 'hardware');
+  await page.advance(3900);
+  assert.equal(restarts, 0);
+  await page.advance(1500);
+  assert.equal(restarts, 1);
+  assert.ok(page.drawing.calls.some(({ name, args }) => name === 'drawImage' && args[0] === canvas));
+});

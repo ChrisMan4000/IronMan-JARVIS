@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### IronMan J.A.R.V.I.S. HUD v1.68 (2027-01-02)
+
+- **Changed:** the NEURAL CORE box shows a glitching wave of points with the activity as an orange number in its center (needs a graphics card). Without one, or with `?nowave` in the address, the old brain cloud stays.
+- **Changed:** new fonts: Saira Condensed for titles, IBM Plex Mono for the HUD texts, Geist for the chat page.
+- **Changed:** the rows TONES, CERTAINTY and MORE in the settings have an arrow button that shows whether they are open.
+- **Fixed:** a question right after a web answer gets its own web search when the model skipped it.
+- **Fixed:** the confidence comes from the token probabilities of the model again, not from its own guess, which copied earlier numbers (0% stayed 0%).
+
 ### Package security update (2026-12-26)
 
 - **Security:** es-toolkit 1.54.0 and semver (chat page), transformers 5.25.1 and ujson 6.1.0 close three Dependabot alerts. Newer transformers also needs huggingface-hub 2.8, torch 2.14, vLLM 0.35 and LiteLLM 1.110.4 in the lockfile.

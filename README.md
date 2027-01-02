@@ -5,7 +5,7 @@
 *Tony Stark had a billion dollars and a genius brain. I had a Claude chat and about 120 hours.*
 
 ![The IronMan J.A.R.V.I.S. HUD](docs/images/hud-screenshot.png)
-<sub>The HUD v1.67 at 5120x1440. Click the image to see it full size.</sub>
+<sub>The HUD at 5120x1440. Click the image to see it full size.</sub>
 
 ![The same HUD, with an orange box on every panel telling you what it shows and where its data comes from](docs/images/hud-annotated.png)
 <sub>Every orange box says what that panel shows and where it gets its data.</sub>
@@ -37,7 +37,7 @@
 
 On top of [OpenJarvis's own features](https://openjarvis.stanford.edu/#features):
 
-- 🖥️ **Full-screen HUD:** live GPU/CPU gauges, internet search, local telemetry, a 3D spectrogram of your voice, weather, CO2, a world map of your network connections, a living, voice-reactive vortex brain, a cinematic intro, a settings panel (gear, top left) and a weather detailed view (hourly charts for temperature, UV, wind, rain, humidity, visibility, pressure). Phone otimized version included.
+- 🖥️ **Full-screen HUD:** live GPU/CPU gauges, internet search, local telemetry, a 3D spectrogram of your voice, weather, CO2, a world map of your network connections, a living, voice-reactive vortex brain, a glitching particle wave with the activity in its center, a cinematic intro, a settings panel (gear, top left) and a weather detailed view (hourly charts for temperature, UV, wind, rain, humidity, visibility, pressure). Phone otimized version included.
 - 🎙️ **Talk to it:** say "Hey Jarvis" or press **F6**; **Esc** stops it. Local speech recognition (faster-whisper) and voice (Kokoro, or Chatterbox Multilingual V3 / V2 / Turbo with 5 extra voices and streamed speech), chosen for your PC by the installer. Speak any language: it answers in it. Or pick the **Qwen live voice** instead (NVIDIA only) full duplex, so you can talk over Jarvis and it stops the moment you speak. Setup: see *Live voice* below.
 - 🎭 **It hears your mood (optional):** only with the Qwen live voice, Jarvis listens to *how* you say something (angry, disgusted, fearful, happy, neutral, sad, surprised), in any language, and answers in a fitting tone: calm when you are angry, warm when you are sad, playful when you are happy. The chat shows what it heard and how it replies (on/off switch in settings). You can change the tone for every mood. Everything stays on your PC. Setup: see *Mood* below.
 - 🏠 **Local by default:** the AI runs on your PC through [LM Studio](https://lmstudio.ai/developers), which also lets you download and run the latest free, open-source (open-weight) models from Meta, Google, Microsoft, OpenAI, Alibaba and Europe's own Mistral: no subscription, no usage cost, no account. Switch model, context size and reasoning/thinking inside the HUD.
