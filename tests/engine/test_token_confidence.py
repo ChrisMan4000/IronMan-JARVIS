@@ -69,3 +69,19 @@ def test_lmstudio_answers_are_scored(with_logprobs: bool, expected: int | None) 
         )
     assert b'"logprobs":true' in route.calls[0].request.content.replace(b" ", b"")
     assert token_confidence.take() == expected
+
+
+def test_lmstudio_questions_with_tools_ask_for_no_logprobs() -> None:
+    """LM Studio refuses both together; the engine then dropped the tools."""
+    tools = [{"type": "function", "function": {"name": "web_search"}}]
+    answer = {"message": {"content": "Hello"}, "finish_reason": "stop"}
+    with respx.mock:
+        route = respx.post("http://testhost:1234/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json={"choices": [answer]})
+        )
+        LMStudioEngine(host="http://testhost:1234").generate(
+            [Message(role=Role.USER, content="Hi")], model="m", tools=tools
+        )
+    sent = route.calls[0].request.content
+    assert b"logprobs" not in sent
+    assert b"web_search" in sent

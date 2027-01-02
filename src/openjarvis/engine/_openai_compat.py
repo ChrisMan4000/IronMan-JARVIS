@@ -116,7 +116,10 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # Default to tool_choice=auto when tools are provided
         if self.engine_id == "lmstudio":
             _apply_lmstudio_settings(payload)
-            payload.setdefault("logprobs", True)  # for token_confidence
+            # For token_confidence. LM Studio refuses logprobs together with tools (400),
+            # and the retry below then sends the question without any tools.
+            if not payload.get("tools"):
+                payload.setdefault("logprobs", True)
         if "tools" in payload and "tool_choice" not in payload:
             payload["tool_choice"] = "auto"
         try:
