@@ -5,7 +5,7 @@
 *Tony Stark had a billion dollars and a genius brain. I had a Claude chat and about 120 hours.*
 
 ![The IronMan J.A.R.V.I.S. HUD](docs/images/hud-screenshot.png)
-<sub>The HUD at 5120x1440. Click the image to see it full size.</sub>
+<sub>The HUD v1.68 at 5120x1440. Click the image to see it full size.</sub>
 
 ![The same HUD, with an orange box on every panel telling you what it shows and where its data comes from](docs/images/hud-annotated.png)
 <sub>Every orange box says what that panel shows and where it gets its data.</sub>
