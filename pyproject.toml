@@ -32,11 +32,13 @@ dependencies = [
     "click>=8",
     "croniter>=2.0",
     "datasets>=5.0.1",
+    # PyArrow 26.0.1 fixes the bundled Brotli vulnerability (CVE-2026-111497).
+    "pyarrow>=26.0.1",
     "ddgs>=9.11.4",
     "httpx>=0.27",
-    "filelock>=4.3.0",
+    "filelock>=4.3.3",
     "fsspec>=2026.6.0",
-    "lxml>=6.1.0",
+    "lxml>=6.2.1",
     "multidict>=6.9.1",
     "openai>=1.30",
     "nvidia-ml-py>=12.560.30",
@@ -55,6 +57,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# IronMan-JARVIS: Setuptools stays below 81. Newer ones have no pkg_resources,
+# and the Chatterbox voice (resemble-perth) crashes without it.
 dev = [
     "maturin>=1.12.6",
     "pytest>=8",
@@ -66,8 +70,8 @@ dev = [
     "pre-commit>=3.0",
 ]
 inference-mlx = ["mlx-lm>=0.31.1; sys_platform == 'darwin'"]
-# 0.32 fixes the 0.31 security advisories while retaining the PyTorch 2.13 stack.
-inference-vllm = ["vllm>=0.32.0"]
+# vLLM runs as a separate HTTP server. Suspend inference-vllm while the
+# server package requires setuptools<81 on Python 3.12 and later.
 inference-cloud = [
     "openai>=1.30",
     "anthropic>=0.30",
@@ -84,11 +88,13 @@ tools-search = [
     "ddgs>=9.11.4",
 ]
 memory-faiss = [
+    "setuptools<81",
     "faiss-cpu>=1.7",
     "sentence-transformers>=2.2",
     "numpy>=1.24",
 ]
 memory-colbert = [
+    "setuptools<81",
     "colbert-ai>=0.2",
     "torch>=2.0",
 ]
@@ -99,12 +105,18 @@ server = [
     "uvicorn>=0.30",
     "pydantic>=2.0",
     "python-multipart>=0.0.9",
+    # Document parsing for the upload endpoint (.pdf, .docx).
+    "pdfplumber>=0.10",
+    "python-docx>=1.1",
 ]
 desktop = [
+    "setuptools<81",
     "fastapi>=0.110",
     "uvicorn>=0.30",
     "pydantic>=2.0",
     "python-multipart>=0.0.9",
+    "pdfplumber>=0.10",
+    "python-docx>=1.1",
     "faster-whisper>=1.0",
     # faster-whisper 1.2.1 passes metadata_errors to av.open(), which PyAV 19 removed (#1077).
     "av>=11,<19",
@@ -118,12 +130,12 @@ desktop = [
 # Local neural TTS. Kokoro pulls spacy/misaki for G2P; espeak-ng must also be
 # present on PATH (brew install espeak-ng) for out-of-dictionary words.
 voice = [
+    "setuptools<81",
     "kokoro>=0.9",
     "soundfile>=0.12",
     "sounddevice>=0.5",  # play_wav / record_until_silence in speech/voice_io.py
     "numpy>=1.24",
 ]
-openhands = ["openhands-sdk>=1.0; python_version >= '3.12'"]
 # Apple Foundation Models (on-device AFM 3). Needs an Apple Silicon Mac on
 # macOS 26+ with Apple Intelligence enabled. The SDK compiles Swift bindings
 # at install time, so a full Xcode is required -- Command Line Tools alone
@@ -132,7 +144,10 @@ openhands = ["openhands-sdk>=1.0; python_version >= '3.12'"]
 #       uv pip install -e '.[afm]'
 # 0.2.1 is the floor: it added SystemLanguageModel.context_size and
 # token_count, which the engine uses for token accounting.
-afm = ["apple-fm-sdk>=0.2.1; sys_platform == 'darwin'"]
+afm = [
+    "apple-fm-sdk>=0.2.1; sys_platform == 'darwin'",
+    "setuptools<81; sys_platform == 'darwin'",
+]
 gpu-metrics = ["pynvml>=12.0"]
 # Packages the IronMan J.A.R.V.I.S. tools and helper import (the installer adds them with
 # `uv pip install` so one failing optional package does not stop the whole install).
@@ -161,8 +176,7 @@ energy-all = [
     "amdsmi>=6.1",
     "zeus-apple-silicon>=1.1.0; sys_platform == 'darwin'",
 ]
-orchestrator-training = ["torch>=2.0", "transformers>=4.40"]
-learning-dspy = ["dspy>=3.5.0"]
+orchestrator-training = ["torch>=2.0", "transformers>=5.25.0", "setuptools<81"]
 learning-gepa = ["gepa>=0.1"]
 channel-telegram = ["python-telegram-bot>=21.0"]
 channel-discord = ["discord.py>=2.3"]
@@ -196,6 +210,7 @@ sandbox-wasm = ["wasmtime>=25"]
 sandbox-docker = ["docker>=7.0"]
 dashboard = ["textual>=0.80"]
 speech = [
+    "setuptools<81",
     "faster-whisper>=1.0",
     # faster-whisper 1.2.1 passes metadata_errors to av.open(), which PyAV 19 removed (#1077).
     "av>=11,<19",
@@ -271,6 +286,8 @@ openjarvis-rust = { path = "rust/crates/openjarvis-python" }
 exclude = [
     "/desktop/src-tauri/binaries",
     "/frontend/src-tauri/binaries",
+    # The README demo is large and is never used by the Python package.
+    "/assets/openjarvis_demo_reel.webp",
 ]
 # The publishing workflow builds this UI before packaging. Keep its generated
 # files even though the directory is intentionally ignored by Git.

@@ -7,6 +7,7 @@ import logging
 import threading
 import uuid
 import weakref
+from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
 
@@ -436,6 +437,47 @@ def _remember_exchange(
         source=source,
         model=model,
     )
+
+
+def _ollama_model_host(engine: Any, *, model_name: str | None = None) -> str | None:
+    """Resolve the configured Ollama host, respecting known ownership on delete."""
+    from openjarvis.engine.multi import MultiEngine
+    from openjarvis.security.guardrails import GuardrailsEngine
+    from openjarvis.telemetry.instrumented_engine import InstrumentedEngine
+
+    visited: set[int] = set()
+
+    def _walk(current: Any) -> Iterator[str]:
+        if current is None or id(current) in visited:
+            return
+        visited.add(id(current))
+
+        if isinstance(current, InstrumentedEngine):
+            yield from _walk(current._inner)
+        elif isinstance(current, GuardrailsEngine):
+            yield from _walk(current._engine)
+        elif isinstance(current, MultiEngine):
+            if model_name is not None:
+                # Use the same ownership as inference without refreshing
+                # other engines on the async model-management route.
+                owner = current._model_map.get(model_name)
+                if owner is not None:
+                    yield from _walk(owner)
+                    return
+            for _, sub_engine in current._engines:
+                yield from _walk(sub_engine)
+        elif getattr(current, "engine_id", "") == "ollama":
+            host = getattr(current, "_host", None)
+            if isinstance(host, str) and host.strip():
+                yield host
+
+    hosts = _walk(engine)
+    host = next(hosts, None)
+    # Pulls still use the first configured Ollama. A delete without a
+    # cached owner must never guess between distinct Ollama hosts.
+    if model_name is not None and any(other != host for other in hosts):
+        return None
+    return host
 
 
 def _engine_key_for_model(engine: Any, model: str) -> str | None:
@@ -1249,10 +1291,8 @@ async def pull_model(request: Request):
     if not model_name:
         raise HTTPException(status_code=400, detail="'model' field is required")
 
-    engine = request.app.state.engine
-    engine_name = getattr(request.app.state, "engine_name", "")
-    # Only Ollama supports pulling
-    if engine_name != "ollama" and getattr(engine, "engine_id", "") != "ollama":
+    host = _ollama_model_host(request.app.state.engine)
+    if host is None:
         raise HTTPException(
             status_code=501,
             detail="Model pulling is only supported with the Ollama engine",
@@ -1260,7 +1300,6 @@ async def pull_model(request: Request):
 
     import httpx as _httpx
 
-    host = getattr(engine, "_host", "http://localhost:11434")
     try:
         async with _httpx.AsyncClient(base_url=host, timeout=600.0) as client:
             resp = await client.post(
@@ -1282,14 +1321,15 @@ async def pull_model(request: Request):
 @router.delete("/v1/models/{model_name:path}")
 async def delete_model(model_name: str, request: Request):
     """Delete a model from Ollama."""
-    engine = request.app.state.engine
-    engine_name = getattr(request.app.state, "engine_name", "")
-    if engine_name != "ollama" and getattr(engine, "engine_id", "") != "ollama":
-        raise HTTPException(status_code=501, detail="Only supported with Ollama engine")
+    host = _ollama_model_host(request.app.state.engine, model_name=model_name)
+    if host is None:
+        raise HTTPException(
+            status_code=501,
+            detail="Model deletion requires an unambiguous Ollama host",
+        )
 
     import httpx as _httpx
 
-    host = getattr(engine, "_host", "http://localhost:11434")
     try:
         async with _httpx.AsyncClient(base_url=host, timeout=30.0) as client:
             resp = await client.request(
@@ -1486,8 +1526,13 @@ async def server_info(request: Request):
 
 
 @router.get("/health")
-async def health(request: Request):
-    """Health check endpoint."""
+def health(request: Request):
+    """Health check endpoint.
+
+    ``engine.health()`` performs blocking network I/O. Defining this endpoint
+    synchronously lets FastAPI run it in its threadpool so a slow engine check
+    cannot stop the event loop from serving other requests.
+    """
     engine = request.app.state.engine
     healthy = engine.health()
     if not healthy:

@@ -55,6 +55,18 @@ def test_security_patch_python_floor_and_intel_mac_speech_wheels() -> None:
     assert constraint in extras["speech"]
 
 
+def test_voice_extras_keep_setuptools_with_pkg_resources() -> None:
+    """IronMan-JARVIS: the Chatterbox voice (resemble-perth) needs pkg_resources."""
+    from packaging.requirements import Requirement
+
+    extras = _pyproject()["project"]["optional-dependencies"]
+    for extra in ("desktop", "speech", "voice"):
+        requirements = {r.name: r for r in map(Requirement, extras[extra])}
+        supported = requirements["setuptools"].specifier
+        assert "80.10.2" in supported
+        assert "84.2.1" not in supported
+
+
 def test_openjarvis_rust_lives_in_uv_dependency_group() -> None:
     group = _pyproject()["dependency-groups"]["desktop-native"]
     assert any("openjarvis-rust" in dep for dep in group)
@@ -115,7 +127,7 @@ def test_claude_runner_wheel_maps_only_runtime_files() -> None:
     assert f"/{source}" in wheel["exclude"]
 
 
-def test_sdist_omits_desktop_binaries_and_rebuilds_runtime_wheel(tmp_path) -> None:
+def test_sdist_omits_binaries_and_demo_and_rebuilds_runtime_wheel(tmp_path) -> None:
     uv = shutil.which("uv")
     if uv is None:
         pytest.skip("uv is required for archive-content validation")
@@ -156,7 +168,10 @@ def test_sdist_omits_desktop_binaries_and_rebuilds_runtime_wheel(tmp_path) -> No
         directory = project / relative
         directory.mkdir(parents=True)
         (directory / "bundled-native-executable").write_bytes(b"native binary")
-    # Keep buildable desktop source; only prebuilt executables are excluded.
+    demo_reel = "assets/openjarvis_demo_reel.webp"
+    (project / demo_reel).parent.mkdir(parents=True, exist_ok=True)
+    (project / demo_reel).write_bytes(b"README demo")
+    # Keep buildable desktop source.
     desktop_source = "frontend/src-tauri/src/lib.rs"
     (project / desktop_source).parent.mkdir(parents=True)
     (project / desktop_source).write_text("// desktop source\n")
@@ -189,6 +204,7 @@ def test_sdist_omits_desktop_binaries_and_rebuilds_runtime_wheel(tmp_path) -> No
         for name in source_files
         for directory in binary_dirs
     )
+    assert demo_reel not in source_files
     assert desktop_source in source_files
     assert set(runtime_sources) <= source_files
     assert set(generated_assets) <= source_files
