@@ -218,7 +218,9 @@ class FasterWhisperBackend(SpeechBackend):
                     # Cache the working CPU backend rather than failing on CUDA
                     # for every recording. Explicit device choices are respected.
                     self._model = WhisperModel(
-                        self._model_size, device="cpu", compute_type="int8"
+                        resolve_model_path(self._model_size),
+                        device="cpu",
+                        compute_type="int8",
                     )
                     self._device = "cpu"
                     self._compute_type = "int8"
